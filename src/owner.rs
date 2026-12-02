@@ -594,13 +594,7 @@ pub(crate) mod tests {
             std::process::id()
         ));
         fs::create_dir(&directory).unwrap();
-        let target = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf();
+        let target = crate::test_artifacts::fixture_directory();
         let (lease, live) = pipe().unwrap();
         let (notice, publish) = pipe().unwrap();
         let lease_raw = lease.as_raw_fd();

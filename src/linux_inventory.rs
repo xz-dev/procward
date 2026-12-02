@@ -563,13 +563,7 @@ mod tests {
         crate::reaper::acquire().unwrap();
         let dir = std::env::temp_dir().join(format!("procward-pidfd-wait-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let executable = std::env::current_exe().unwrap();
-        let fixture = executable
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples/fixture");
+        let fixture = crate::test_artifacts::fixture_directory().join("examples/fixture");
         let mut parent = Command::new(fixture)
             .arg("tree")
             .arg(&dir)

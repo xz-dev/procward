@@ -24,6 +24,8 @@ mod reaper;
 mod task;
 #[cfg(unix)]
 mod terminal;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod test_artifacts;
 #[cfg(windows)]
 mod windows;
 
