@@ -1318,7 +1318,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## nix 0.31.3
+## nix 0.32.0
 
 Published licence: `MIT`.
 
@@ -1441,7 +1441,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## process-wrap 10.0.1
+## process-wrap 11.0.0
 
 Published licence: `Apache-2.0 OR MIT`.
 

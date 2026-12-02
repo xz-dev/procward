@@ -23,21 +23,16 @@ Windows/WASI crates recorded by Cargo, not a claim that each is linked on every
 target.
 
 Process-wrap's COPYRIGHT identifies Windows Job/thread routines under
-**Apache-2.0 only**. The Windows backend enables those routines through a
-narrowly patched vendored process-wrap dependency. Its Apache licence and
-copyright/attribution are retained in the bundle and original vendor files.
-The native Job completion helper and callers are modified with prominent source
-change notices; [PROCWARD-PATCH.md](../third_party/process-wrap/PROCWARD-PATCH.md)
-records the change and [UPSTREAM.md](../third_party/process-wrap/UPSTREAM.md)
-contains an unfiled upstream report/patch. Other procward coordination remains
-new BSD code. Recheck per-file exceptions, NOTICE and change-notice obligations
-for future dependency modifications and before release packaging.
+**Apache-2.0 only**. The Windows backend uses those routines from registry
+process-wrap 11; its original licence and copyright are retained in the bundle.
+[Patch notes](../third_party/process-wrap/PROCWARD-PATCH.md) and the
+[historical report](../third_party/process-wrap/UPSTREAM.md) document the earlier
+vendored workaround. Recheck per-file exceptions and notices before release.
 
-Rustix 1.1.6 is separately vendored for its FreeBSD no-failed-PID sentinel fix,
-with original licence/COPYRIGHT files and a source modification notice.
-[Patch notes](../third_party/rustix/PROCWARD-PATCH.md) and an
-[unfiled upstream report](../third_party/rustix/UPSTREAM.md) identify that narrow
-change. No procctl ABI shim or assertion suppression is used.
+Rustix comes from the registry. Procward uses a narrow FreeBSD binding for
+`PROC_REAP_KILL` until rustix handles the no-failed-PID sentinel. Its earlier
+vendored workaround is documented in the [patch notes](../third_party/rustix/PROCWARD-PATCH.md)
+and [historical report](../third_party/rustix/UPSTREAM.md).
 
 ## Locked inventory
 
@@ -74,11 +69,11 @@ change. No procctl ABI shim or assertion suppression is used.
 | memchr | 2.8.3 | Unlicense OR MIT |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 |
 | mio | 1.2.4 | MIT |
-| nix | 0.31.3 | MIT |
+| nix | 0.32.0 | MIT |
 | nom | 7.1.3 | MIT |
 | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
-| process-wrap | 10.0.1 | Apache-2.0 OR MIT |
+| process-wrap | 11.0.0 | Apache-2.0 OR MIT |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | regex | 1.13.1 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 |
@@ -109,7 +104,6 @@ change. No procctl ABI shim or assertion suppression is used.
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 |
 
-Process-wrap and rustix are vendored with original licences and documented
-narrow fixes; other source archives remain in Cargo's registry cache. Refresh inventory
-and bundle together after dependency changes; this development snapshot does
-not replace the release-package licence check.
+The historical process-wrap and rustix vendor snapshots are not built or
+packaged. Refresh the inventory and bundle together after dependency changes;
+this development snapshot does not replace the release-package licence check.
