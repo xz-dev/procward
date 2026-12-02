@@ -24,18 +24,26 @@ pub(super) struct DescendantWaits {
 }
 
 impl DescendantWaits {
-    pub(super) fn capture(child: &dyn ChildWrapper, primary: u32) -> Self {
+    pub(super) fn capture(
+        child: &dyn ChildWrapper,
+        primary: u32,
+        deadline: tokio::time::Instant,
+    ) -> Self {
         let mut waits = Self::default();
         let Some(child) = (child as &dyn Any).downcast_ref::<JobObjectChild>() else {
             waits.incomplete = true;
             return waits;
         };
         let job = child.job_handle().as_handle();
-        let Ok(members) = member_ids(job) else {
+        let Ok(members) = member_ids(job, deadline) else {
             waits.incomplete = true;
             return waits;
         };
         for pid in members.into_iter().filter(|&pid| pid != primary) {
+            if tokio::time::Instant::now() >= deadline {
+                waits.incomplete = true;
+                break;
+            }
             // SAFETY: OpenProcess takes a value PID and returns a new owned handle or null.
             let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
             if raw.is_null() {
@@ -50,7 +58,7 @@ impl DescendantWaits {
         if !waits.handles.is_empty() {
             // Holding the handle pins its PID. Recheck membership now, so a PID reused
             // between the first snapshot and OpenProcess cannot make us wait on an outsider.
-            if let Ok(members) = member_ids(job) {
+            if let Ok(members) = member_ids(job, deadline) {
                 waits
                     .handles
                     .retain(|(pid, _)| members.binary_search(pid).is_ok());
@@ -98,12 +106,15 @@ impl DescendantWaits {
     }
 }
 
-fn member_ids(job: BorrowedHandle<'_>) -> io::Result<Vec<u32>> {
+fn member_ids(job: BorrowedHandle<'_>, deadline: tokio::time::Instant) -> io::Result<Vec<u32>> {
     // The ABI uses two DWORDs followed by a variable-sized array of ULONG_PTRs.
     const HEADER: usize = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
     const WORD: usize = std::mem::size_of::<usize>();
     let mut capacity = 16_usize;
     for _ in 0..4 {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let bytes = HEADER + capacity * WORD;
         let mut buffer = Vec::<usize>::new();
         buffer
