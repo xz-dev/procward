@@ -432,6 +432,7 @@ exit 23"#;
 mod windows {
     use std::{
         fs,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         path::PathBuf,
         process::{Child, Command, Stdio},
         thread,
@@ -533,6 +534,23 @@ mod windows {
         for debug in [false, true] {
             check_denied_wait_handle(debug);
         }
+        check_locked_tree();
+    }
+
+    fn assert_access_denied(pid: u32) {
+        for rights in [
+            PROCESS_TERMINATE,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE,
+        ] {
+            let denied = unsafe { OpenProcess(rights, 0, pid) };
+            let error = std::io::Error::last_os_error();
+            if !denied.is_null() {
+                unsafe { CloseHandle(denied) };
+                panic!("controller still opens protected process {pid} with rights {rights:#x}");
+            }
+            assert_eq!(error.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+        }
     }
 
     fn check_denied_wait_handle(debug: bool) {
@@ -570,19 +588,7 @@ mod windows {
         poll(Duration::from_secs(20), "DACL applied", || {
             run.dir.join("denied").exists()
         });
-        for rights in [
-            PROCESS_TERMINATE,
-            PROCESS_QUERY_LIMITED_INFORMATION,
-            PROCESS_SYNCHRONIZE,
-        ] {
-            let denied = unsafe { OpenProcess(rights, 0, pid) };
-            let error = std::io::Error::last_os_error();
-            if !denied.is_null() {
-                unsafe { CloseHandle(denied) };
-                panic!("controller still opens the protected descendant with rights {rights:#x}");
-            }
-            assert_eq!(error.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
-        }
+        assert_access_denied(pid);
         assert!(run.child.try_wait().unwrap().is_none());
         assert_eq!(
             unsafe { WaitForSingleObject(run.helper, 0) },
@@ -609,5 +615,84 @@ mod windows {
             WAIT_OBJECT_0,
             "Job left the access-denying descendant alive"
         );
+    }
+
+    struct LockedTree {
+        owner: Child,
+        dir: PathBuf,
+        witnesses: Vec<OwnedHandle>,
+    }
+
+    impl Drop for LockedTree {
+        fn drop(&mut self) {
+            let _ = self.owner.kill();
+            let _ = self.owner.wait();
+            for handle in &self.witnesses {
+                if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } != WAIT_OBJECT_0 {
+                    assert!(thread::panicking(), "Job cleanup required harness rescue");
+                    unsafe { TerminateProcess(handle.as_raw_handle(), 99) };
+                }
+            }
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn check_locked_tree() {
+        let dir = std::env::temp_dir().join(format!("procward-locked-tree-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let owner = Command::new(env!("CARGO_BIN_EXE_procward"))
+            .env_remove("PROCWARD_DEBUG")
+            .args(["run", "--"])
+            .arg(crate::fixture_path::fixture())
+            .arg("boundary-locked-tree")
+            .arg(&dir)
+            .arg(std::process::id().to_string())
+            .arg("1")
+            .stdin(Stdio::null())
+            .stderr(fs::File::create(dir.join("stderr.log")).unwrap())
+            .spawn()
+            .unwrap();
+        let mut run = LockedTree {
+            owner,
+            dir,
+            witnesses: Vec::new(),
+        };
+        let records: Vec<_> = (1..=31)
+            .map(|node| run.dir.join(format!("{node}.ready")))
+            .collect();
+        poll(
+            Duration::from_secs(20),
+            "all locked processes started",
+            || records.iter().all(|record| record.exists()),
+        );
+        for record in records {
+            let line = fs::read_to_string(record).unwrap();
+            let (pid, raw) = line.split_once(' ').unwrap();
+            // The fixture duplicated this handle into the harness with inheritance disabled.
+            let handle =
+                unsafe { OwnedHandle::from_raw_handle(raw.parse::<usize>().unwrap() as HANDLE) };
+            assert_eq!(
+                unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) },
+                WAIT_TIMEOUT
+            );
+            run.witnesses.push(handle);
+            assert_access_denied(pid.parse().unwrap());
+        }
+        assert!(run.owner.try_wait().unwrap().is_none());
+        fs::write(run.dir.join("go"), b"go").unwrap();
+        poll(
+            Duration::from_secs(8),
+            "Job and all locked descendants exited",
+            || {
+                run.owner.try_wait().unwrap().is_some()
+                    && run.witnesses.iter().all(|handle| unsafe {
+                        WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_OBJECT_0
+                    })
+            },
+        );
+        let status = run.owner.wait().unwrap();
+        let stderr = fs::read_to_string(run.dir.join("stderr.log")).unwrap();
+        assert_eq!(status.code(), Some(23), "{stderr:?}");
+        assert!(stderr.is_empty(), "{stderr:?}");
     }
 }
