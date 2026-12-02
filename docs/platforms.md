@@ -150,8 +150,12 @@ own process DACL to deny Everyone.
   elevating privileges, changing permissions or changing the result. The Job
   alone cannot prove that an individual process handle has signaled. Set
   `PROCWARD_DEBUG=1` to log incomplete individual confirmation to stderr.
-  The boundary test requires `SYNCHRONIZE`-only access to be denied and still
-  verifies termination. A higher-integrity child is not tested.
+  The boundary tests require `SYNCHRONIZE`-only access to be denied and still
+  verify termination. The bounded adversarial tree has 31 processes; each
+  rejects fresh access before launching any children. The test verifies
+  termination through independent handles that procward does not receive.
+  Job membership covers ordinary descendants, not work launched on their
+  behalf by services outside the Job. A higher-integrity child is not tested.
 - **qemu-user:** if binfmt does not honour the setuid bit, the riscv64 rows
   report a counted `EMULATOR-UNSUPPORTED` reason instead of a pass.
 
