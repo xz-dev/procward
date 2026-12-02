@@ -130,7 +130,7 @@ jobs:
           release: '14.3'
           arch: ${{ matrix.arch }}
           copyback: true
-          prepare: pkg install -y rust git python311 binutils
+          prepare: pkg install -y rust git python3 binutils
           run: |
             set -eu
             git -c safe.directory="$PWD" rev-parse HEAD
@@ -138,10 +138,10 @@ jobs:
             rustc -vV
             test "$(rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
             unset GITHUB_STEP_SUMMARY GITHUB_ENV
-            python3.11 .github/scripts/build-dist.py '${{ matrix.target }}' --measure
+            python3 .github/scripts/build-dist.py '${{ matrix.target }}' --measure
             export CARGO_PROFILE_DIST_OPT_LEVEL=$(cat 'artifacts/${{ matrix.target }}/opt-level')
             cargo test --locked --profile dist --target '${{ matrix.target }}' --all-targets -- --nocapture
-            python3.11 .github/scripts/build-dist.py '${{ matrix.target }}' --package
+            python3 .github/scripts/build-dist.py '${{ matrix.target }}' --package
             # Return only frozen products, not a VM-sized target directory.
             rm -rf target
       - name: Guest size and startup summary
