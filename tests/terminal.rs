@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #![cfg(unix)]
+#[path = "support/fixture_path.rs"]
+mod fixture_path;
+
 use rustix::{
     fd::{AsRawFd, BorrowedFd},
     fs::{self, OFlags},
@@ -41,13 +44,7 @@ impl Terminal {
         }
         fs::fcntl_setfl(&pty.controller, OFlags::NONBLOCK).unwrap();
         let raw = pty.user.as_raw_fd();
-        let fixture = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples/fixture");
+        let fixture = crate::fixture_path::fixture();
         let mut host = Command::new(fixture);
         host.arg("terminal-host")
             .arg(raw.to_string())
@@ -547,13 +544,7 @@ fn background_tostop(label: &str, mode: &str, redirect: bool) -> (String, PathBu
     let pty = rustix_openpty::openpty(None, None).unwrap();
     fs::fcntl_setfl(&pty.controller, OFlags::NONBLOCK).unwrap();
     let raw = pty.user.as_raw_fd();
-    let fixture = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples/fixture");
+    let fixture = crate::fixture_path::fixture();
     let mut host = Command::new(fixture);
     host.arg("tostop-host")
         .arg(raw.to_string())

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #![cfg(target_os = "freebsd")]
+#[path = "support/fixture_path.rs"]
+mod fixture_path;
 #[path = "../src/freebsd_reaper.rs"]
 mod freebsd_reaper;
 
@@ -51,13 +53,7 @@ impl Run {
         let dir =
             std::env::temp_dir().join(format!("procward-freebsd-{}-{serial}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let fixture = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples/fixture");
+        let fixture = crate::fixture_path::fixture();
         let child = Command::new(env!("CARGO_BIN_EXE_procward"))
             .args(["run", "--"])
             .arg(fixture)
@@ -132,13 +128,7 @@ fn successful_reaper_kill_has_no_failed_pid() {
     }
     let dir = std::env::temp_dir().join(format!("procward-reaper-kill-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let fixture = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples/fixture");
+    let fixture = crate::fixture_path::fixture();
     let child = Command::new(fixture)
         .arg("waiting")
         .arg(&dir)

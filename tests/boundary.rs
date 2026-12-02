@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Descendants across an access boundary: payload status must propagate; cleanup kills what
 // the OS allows and reports what it denies (docs/platforms.md).
+#[cfg(any(unix, windows))]
+#[path = "support/fixture_path.rs"]
+mod fixture_path;
+
 #[cfg(unix)]
 mod unix {
     use rustix::{
@@ -78,13 +82,7 @@ exit 23"#;
         true
     }
     fn fixture() -> PathBuf {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples/fixture")
+        crate::fixture_path::fixture()
     }
     fn install(from: &Path, to: &Path, mode: u32) {
         fs::copy(from, to).unwrap();
@@ -534,13 +532,7 @@ mod windows {
         );
         let dir = std::env::temp_dir().join(format!("procward-boundary-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let fixture = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples/fixture.exe");
+        let fixture = crate::fixture_path::fixture();
         let child = Command::new(env!("CARGO_BIN_EXE_procward"))
             .args(["run", "--"])
             .arg(fixture)

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#[path = "support/fixture_path.rs"]
+mod fixture_path;
+
 use std::{
     fs,
     io::Write,
@@ -26,13 +29,7 @@ fn poll(deadline: Instant, mut condition: impl FnMut() -> bool) {
     }
 }
 fn fixture() -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("examples/fixture{}", std::env::consts::EXE_SUFFIX))
+    crate::fixture_path::fixture()
 }
 struct Identity {
     pid: u32,
