@@ -679,17 +679,22 @@ mod windows {
             assert_access_denied(pid.parse().unwrap());
         }
         assert!(run.owner.try_wait().unwrap().is_none());
+        let deadline = Instant::now() + Duration::from_secs(8);
         fs::write(run.dir.join("go"), b"go").unwrap();
-        poll(
-            Duration::from_secs(8),
-            "Job and all locked descendants exited",
-            || {
-                run.owner.try_wait().unwrap().is_some()
-                    && run.witnesses.iter().all(|handle| unsafe {
-                        WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_OBJECT_0
-                    })
-            },
-        );
+        loop {
+            let completed = run.owner.try_wait().unwrap().is_some()
+                && run.witnesses.iter().all(|handle| unsafe {
+                    WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_OBJECT_0
+                });
+            assert!(
+                Instant::now() < deadline,
+                "Job and all locked descendants must exit within eight seconds"
+            );
+            if completed {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
         let status = run.owner.wait().unwrap();
         let stderr = fs::read_to_string(run.dir.join("stderr.log")).unwrap();
         assert_eq!(status.code(), Some(23), "{stderr:?}");

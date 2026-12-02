@@ -123,6 +123,10 @@ pub fn run(
         })
         .await;
         completion.map_err(|_| cleanup_timeout())??;
+        // Tokio polls the wrapped future first, so two ready futures favor completion.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(cleanup_timeout());
+        }
         waits.debug_report();
         ready?;
         Ok(status
