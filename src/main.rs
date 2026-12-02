@@ -28,6 +28,8 @@ mod terminal;
 mod test_artifacts;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_wait;
 
 const USAGE: &str = concat!(
     "procward ",

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Run one native regression against the crate that Cargo would publish."""
+"""Run native regressions against the crate that Cargo would publish."""
 
 import subprocess
 import sys
@@ -9,7 +9,9 @@ from tempfile import TemporaryDirectory
 
 
 def main():
-    suite, test = sys.argv[1:]
+    args = sys.argv[1:]
+    if not args or len(args) % 2:
+        raise SystemExit("usage: test-crate.py SUITE TEST [SUITE TEST ...]")
     with TemporaryDirectory(prefix="procward-crate-") as tmp:
         work = Path(tmp).resolve()
         packaging = work / "packaging"
@@ -25,19 +27,22 @@ def main():
             cwd=source,
             check=True,
         )
-        test_args = ["--", "--exact", "--nocapture", test]
-        result = subprocess.run(
-            ["cargo", "test", "--locked", *target_dir, "--test", suite, *test_args],
-            cwd=source,
-            check=False,
-            stdout=subprocess.PIPE,
-            encoding="utf-8",
-            errors="replace",
-        )
-        print(result.stdout, end="", flush=True)
-        result.check_returncode()
-        if "running 1 test" not in result.stdout.splitlines():
-            raise SystemExit(f"Packaged regression did not execute: {suite}::{test}")
+        for suite, test in zip(args[::2], args[1::2], strict=True):
+            test_args = ["--", "--exact", "--nocapture", test]
+            result = subprocess.run(
+                ["cargo", "test", "--locked", *target_dir, "--test", suite, *test_args],
+                cwd=source,
+                check=False,
+                stdout=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+            )
+            print(result.stdout, end="", flush=True)
+            result.check_returncode()
+            if "running 1 test" not in result.stdout.splitlines():
+                raise SystemExit(
+                    f"Packaged regression did not execute: {suite}::{test}"
+                )
 
 
 if __name__ == "__main__":
