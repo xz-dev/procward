@@ -67,8 +67,8 @@ jobs:
       - name: MSRV and release safety regression tests
         if: matrix.arch == 'x86_64'
         run: |
-          rustup toolchain install 1.87.0 --profile minimal --no-self-update
-          cargo +1.87.0 check --locked --all-targets
+          rustup toolchain install 1.88.0 --profile minimal --no-self-update
+          cargo +1.88.0 check --locked --all-targets
           python3 .github/scripts/test-release.py
           python3 ci/test-actions-vm.py
       - uses: ./.github/actions/linux-vm

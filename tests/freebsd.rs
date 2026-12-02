@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #![cfg(target_os = "freebsd")]
+#[path = "../src/freebsd_reaper.rs"]
+mod freebsd_reaper;
+
+use freebsd_reaper::signal_reaper_domain;
 use rustix::{
     io::Errno,
     process::{self, Pid, Signal, WaitOptions},
@@ -87,7 +91,7 @@ impl Drop for Run {
         while let Ok(Some(_)) = process::wait(WaitOptions::NOHANG) {}
         if process::get_reaper_status(None).unwrap().descendants != 0 {
             eprintln!("HARNESS RESCUE: FreeBSD descendants remain, not product cleanup");
-            process::reaper_kill(None, Signal::KILL, false, None).unwrap();
+            signal_reaper_domain(Signal::KILL).unwrap();
             rescued = true;
         }
         let _ = self.child.kill();
@@ -153,7 +157,7 @@ fn successful_reaper_kill_has_no_failed_pid() {
             .iter()
             .any(|info| info.pid.as_raw_nonzero().get() as u32 == fixture.child.id())
     );
-    let result = process::reaper_kill(None, Signal::TERM, false, None).unwrap();
+    let result = signal_reaper_domain(Signal::TERM).unwrap();
     assert!(
         result.first_failed.is_none(),
         "successful reaper kill reported a failed PID: {result:?}"

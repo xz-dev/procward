@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "freebsd")]
+#[path = "../src/freebsd_reaper.rs"]
+mod freebsd_reaper;
 #[path = "fixtures/pipes.rs"]
 mod pipes;
 
@@ -430,7 +433,7 @@ impl Drop for Run {
             );
             let _ = self.child.kill();
             #[cfg(target_os = "freebsd")]
-            let _ = rustix::process::reaper_kill(None, rustix::process::Signal::KILL, false, None);
+            let _ = freebsd_reaper::signal_reaper_domain(rustix::process::Signal::KILL);
             #[cfg(not(target_os = "freebsd"))]
             for process in &self.targets {
                 if !process.gone() {
