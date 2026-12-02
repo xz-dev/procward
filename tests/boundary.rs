@@ -571,7 +571,8 @@ mod windows {
             run.dir.join("denied").exists()
         });
         for rights in [
-            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_TERMINATE,
+            PROCESS_QUERY_LIMITED_INFORMATION,
             PROCESS_SYNCHRONIZE,
         ] {
             let denied = unsafe { OpenProcess(rights, 0, pid) };
