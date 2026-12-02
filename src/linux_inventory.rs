@@ -396,12 +396,12 @@ impl Inventory {
             };
             for (pid, birth_seen) in observed {
                 // A retained handle keeps its identity across reparenting; never replace it.
-                if let Some(entry) = self.1.get_mut(&pid) {
-                    if entry.birth == birth_seen {
-                        entry.parent = parent;
-                        pending.push(pid);
-                        continue;
-                    }
+                if let Some(entry) = self.1.get_mut(&pid)
+                    && entry.birth == birth_seen
+                {
+                    entry.parent = parent;
+                    pending.push(pid);
+                    continue;
                 }
                 let fd = match open_identity(pid) {
                     Ok(Some(fd)) => fd,

@@ -286,10 +286,10 @@ pub fn run(
                 .policy
                 .unwrap_or_else(|| Policy::new(config, status.signal().is_some()));
             let result = finish_anchor(status, &mut observed, policy);
-            if status.signal().is_some() {
-                if let Some(saved) = &saved_terminal {
-                    crate::terminal::restore_saved(saved)?;
-                }
+            if status.signal().is_some()
+                && let Some(saved) = &saved_terminal
+            {
+                crate::terminal::restore_saved(saved)?;
             }
             return result;
         }

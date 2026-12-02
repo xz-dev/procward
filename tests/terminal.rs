@@ -142,10 +142,10 @@ impl Drop for Terminal {
         if self.host.try_wait().ok().flatten().is_none() {
             eprintln!("HARNESS RESCUE: terminal host/owned identities; not product cleanup");
             for name in ["primary", "owner"] {
-                if let Ok(text) = stdfs::read_to_string(self.dir.join(name)) {
-                    if let Some(pid) = text.parse().ok().and_then(Pid::from_raw) {
-                        let _ = process::kill_process(pid, Signal::KILL);
-                    }
+                if let Ok(text) = stdfs::read_to_string(self.dir.join(name))
+                    && let Some(pid) = text.parse().ok().and_then(Pid::from_raw)
+                {
+                    let _ = process::kill_process(pid, Signal::KILL);
                 }
             }
             let _ = self.host.kill();
