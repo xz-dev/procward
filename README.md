@@ -46,6 +46,21 @@ when `sha256sum` is unavailable. Put `procward` (`procward.exe` on Windows) on
 `PATH`. Full target list and source-pinned verification commands:
 [CI and releases](docs/ci-release.md).
 
+### Agent skills
+
+Install both guides globally for your coding agent:
+
+```sh
+npx skills add xz-dev/procward -g --skill procward --skill procward-dev
+```
+
+- [`procward`](skills/procward/SKILL.md): run commands under procward, choose common flags, and understand platform limits.
+- [`procward-dev`](skills/procward-dev/SKILL.md): integrate procward into an application, with Pi as an example, or develop and test procward itself.
+
+To install just one guide, keep only its `--skill` selector. This installs
+instructions, not the executable. If `procward --version` is unavailable,
+install the binary using one of the methods above.
+
 ## Usage
 
 ```sh
