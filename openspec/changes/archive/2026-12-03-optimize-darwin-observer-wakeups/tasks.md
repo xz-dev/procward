@@ -11,11 +11,11 @@
 ## 3. Validate behavior and make the adoption decision
 
 - [x] 3.1 Run Darwin native tests for retained primary/group lifetime, unknown or unsignalable targets, unrelated-process survival, cancellation and observer/owner loss. Verify real cases ran, original deadlines and primary results survive failover, and the controller still requires the expected `best-effort` scope and EOF.
-- [ ] 3.2 Verify the shared CI matrix, including native Intel and Apple Silicon functional tests. Do not substitute hardware performance benchmarks for correctness or claim unmeasured gains; if a target is unavailable, retain its validation task as pending before landing.
+- [x] 3.2 Verify the shared CI matrix, including native Intel and Apple Silicon functional tests. Do not substitute hardware performance benchmarks for correctness or claim unmeasured gains; if a target is unavailable, retain its validation task as pending before landing.
 - [x] 3.3 Verify the hybrid is the default only in Darwin noninteractive steady state, with fast polling as the built-in fallback. Check the final diff and both published skills for contract or platform-documentation changes. No PTY change or release action is a prerequisite.
 
 ## Implementation checkpoint
 
 - The earlier Intel Quickemu A/B/C diagnostic (54 CPU samples and 360 cancellation samples) is the performance rationale, not a measurement of this implementation. No new hardware performance test is required for default enablement.
 - Intel Sequoia 15.8.1: 62 native functional tests passed, including fork wakeups, scan deadline, descriptor lifecycle and fallback, task cleanup, retained descendants, and Darwin owner/observer loss. The 25 unit tests also passed with default test concurrency. Linux full-system task/nesting subset: 22 records passed. Rust 1.88 host Clippy, formatting and strict OpenSpec validation passed. Raw local logs are under `/var/tmp/procward-darwin-observer.cGYowM/`; the Intel guest was shut down cleanly.
-- The product path defaults to the hybrid on noninteractive macOS only. PTY and cleanup scheduling are unchanged. Reviewed both skills; updated the engineering guide for scheduler tests, with no CLI-guide changes. Native Apple Silicon and the shared remote matrix (3.2) are still pending before landing.
+- The product path defaults to the hybrid on noninteractive macOS only. PTY and cleanup scheduling are unchanged. Reviewed both skills; updated the engineering guide for scheduler tests, with no CLI-guide changes. The [dedicated branch CI](https://github.com/xz-dev/procward/actions/runs/47085292483) passed all 13 jobs on attempt 1 at `763e8195d51c3abd4234a8c17efc8a969ed2452b`. Each native macOS job log confirms that all three new observer regressions ran and passed.
