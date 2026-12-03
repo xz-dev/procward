@@ -7,6 +7,23 @@ macOS cleanup is best-effort for observed descendants, not kernel containment.
 
 ## Installation
 
+### From crates.io or Git
+
+Building from source requires Rust 1.88 or newer. Install the latest published
+version from [crates.io](https://crates.io/crates/procward):
+
+```sh
+cargo install --locked procward
+```
+
+Or build a tagged release directly from the Git repository:
+
+```sh
+cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.4.0 procward
+```
+
+### Prebuilt binaries
+
 Download your target's `procward-<target>.zip` and `SHA256SUMS` from
 [Releases](https://github.com/xz-dev/procward/releases). Debug builds are named
 `procward-<target>-debug.zip`. Verify before extracting or running:
