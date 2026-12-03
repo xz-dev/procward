@@ -19,7 +19,7 @@ cargo install --locked procward
 Or build a tagged release directly from the Git repository:
 
 ```sh
-cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.4.0 procward
+cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.4.1 procward
 ```
 
 ### Prebuilt binaries
