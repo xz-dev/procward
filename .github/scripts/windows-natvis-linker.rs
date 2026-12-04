@@ -103,6 +103,12 @@ fn run() -> io::Result<i32> {
     let lld = var("PROCWARD_WINDOWS_LLD")?;
     let dest = var("PROCWARD_WINDOWS_NATVIS")?;
     fs::create_dir_all(&dest)?;
+    if let Some(lib) = env::var_os("LIB") {
+        let paths: Vec<_> = env::split_paths(&lib)
+            .map(|p| p.display().to_string())
+            .collect();
+        fs::write(dest.join("library-search.txt"), paths.join("\n"))?;
+    }
     let mut cmd = Command::new(lld);
     cmd.args(["-flavor", "link"]);
     for arg in env::args_os().skip(1) {

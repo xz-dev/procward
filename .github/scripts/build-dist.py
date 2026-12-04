@@ -188,6 +188,9 @@ def main():
         debug_symbols(debug, target)
         dependency_report += dependencies(debug, target)
         report["debug_zip_bytes"] = package(debug, target, True, output)
+        from release_inputs import write_inputs
+
+        write_inputs(output, target, chosen, debug_env)
     (output / "dependencies.txt").write_text(dependency_report)
     (output / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = f"## {target} — dist\n\n| opt-level | binary bytes | startup median ms |\n| --- | ---: | ---: |\n"

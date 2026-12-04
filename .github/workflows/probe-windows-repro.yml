@@ -48,6 +48,7 @@ jobs:
           for target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
             first="incoming/windows-release-$target-1"
             second="incoming/windows-release-$target-2"
+            cmp "$first/build-inputs.json" "$second/build-inputs.json"
             for flavour in '' '-debug'; do
               name="procward-$target$flavour.zip"
               cmp "$first/$name" "$second/$name"

@@ -6,8 +6,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tomllib
 
-TOOLCHAIN = "1.100.1"
+TOOLCHAIN = Path(__file__).with_name("release-rust-version").read_text().strip()
 ARCH = {"x86_64-pc-windows-msvc": "x64", "aarch64-pc-windows-msvc": "arm64"}
 
 
@@ -24,6 +25,17 @@ def verify_symbols(executable, arch):
     if not (pdb and symbol and line):
         raise RuntimeError(f"CDB did not load the PDB and resolve procward::main to a Rust source line:\n{output}")
     print(pdb.group(0).strip(), symbol.group(0).strip(), line.group(0), flush=True)
+
+
+def encoded_flags(root, linker, target):
+    # CARGO_ENCODED_RUSTFLAGS replaces target rustflags, including CRT linkage.
+    config = tomllib.loads((root / ".cargo/config.toml").read_text())
+    return "\x1f".join([
+        *config["target"][target]["rustflags"],
+        f"--remap-path-prefix={root}=C:/procward-src", f"-Clinker={linker}", "-Clinker-flavor=msvc",
+        "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
+        "-Clink-arg=/pdbsourcepath:C:/procward-src",
+    ])
 
 
 def build(workspace, target):
@@ -53,11 +65,7 @@ def build(workspace, target):
             raise RuntimeError(f"missing MSVC-mode LLD in the pinned Rust toolchain: {lld}")
         stable_natvis = work / "stable-natvis"
         env.update(CARGO_TARGET_DIR=str(work), PROCWARD_WINDOWS_LLD=str(lld), PROCWARD_WINDOWS_NATVIS=str(stable_natvis),
-                   CARGO_ENCODED_RUSTFLAGS="\x1f".join([
-                       f"--remap-path-prefix={root}=C:/procward-src", f"-Clinker={linker}", "-Clinker-flavor=msvc",
-                       "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
-                       "-Clink-arg=/pdbsourcepath:C:/procward-src",
-                   ]))
+                   CARGO_ENCODED_RUSTFLAGS=encoded_flags(root, linker, target))
         print(f"Canonical Windows release source: {root}; target: {work}; LLD: {lld}", flush=True)
         dist = ["python3", ".github/scripts/build-dist.py", target]
         subprocess.run([*dist, "--measure"], cwd=root, env=env, check=True)

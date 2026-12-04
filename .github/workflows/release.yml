@@ -46,9 +46,11 @@ jobs:
         shell: bash
         run: |
           git rev-parse HEAD
-          rustup update stable --no-self-update
-          rustc -vV
-          test "$(rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
+          release_rust=$(<.github/scripts/release-rust-version)
+          rustup toolchain install "$release_rust" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$release_rust" >> "$GITHUB_ENV"
+          rustup run "$release_rust" rustc -vV
+          test "$(rustup run "$release_rust" rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
       - name: Measure and build smallest distribution
         if: runner.os != 'Windows'
         shell: bash

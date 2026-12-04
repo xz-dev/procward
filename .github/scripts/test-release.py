@@ -22,6 +22,7 @@ def load(name):
 
 release = load("release-assets")
 dist = load("build-dist")
+release_inputs = load("release_inputs")
 windows_release = load("build-windows-release")
 
 
@@ -71,6 +72,30 @@ class ReleaseTests(unittest.TestCase):
         # libutil's soname differs across supported FreeBSD releases.
         self.assertNotIn("libutil.so.9", dist.ALLOWED_NEEDED)
         self.assertNotIn("libutil.so.7", dist.ALLOWED_NEEDED)
+
+    def test_windows_release_keeps_static_crt_flags(self):
+        for target in windows_release.ARCH:
+            flags = windows_release.encoded_flags(Path.cwd(), Path("probe-linker.exe"), target).split("\x1f")
+            self.assertEqual(flags[:2], ["-C", "target-feature=+crt-static"])
+            self.assertIn("-Clink-arg=/Brepro", flags)
+
+    def test_release_input_records_ignore_run_identity_but_track_effective_tools(self):
+        commands = {"rustc": "rustc 1.100.1", "cargo": "cargo 1.100.1", "git": "a" * 40,
+                    "xcrun": "Apple SDK 123", "xcodebuild": "Xcode 17"}
+        target = "aarch64-apple-darwin"
+        with (patch.object(release_inputs.sys, "platform", "darwin"),
+              patch.object(release_inputs, "command", side_effect=lambda name, *_: commands[name])):
+            one = release_inputs.input_record(target, "z", {"GITHUB_RUN_ID": "123", "GITHUB_WORKSPACE": "/a"})
+            with patch.object(release_inputs.Path, "cwd", return_value=Path("/different-checkout")):
+                two = release_inputs.input_record(target, "z", {"GITHUB_RUN_ID": "456", "GITHUB_WORKSPACE": "/b"})
+            self.assertEqual(one, two)
+            for tool, version in (("rustc", "new Rust"), ("xcrun", "new SDK")):
+                with patch.dict(commands, {tool: version}):
+                    self.assertNotEqual(one, release_inputs.input_record(target, "z", {}))
+            self.assertNotEqual(one, release_inputs.input_record(target, "z", {"ImageOS": "macos15", "ImageVersion": "changed"}))
+            self.assertNotEqual(one, release_inputs.input_record(target, "z", {"RUSTFLAGS": "-C opt-level=2"}))
+            with patch.object(release_inputs.zlib, "ZLIB_RUNTIME_VERSION", "changed"):
+                self.assertNotEqual(one, release_inputs.input_record(target, "z", {}))
 
     def test_windows_debugger_requires_pdb_symbol_and_rust_line(self):
         lines = [
