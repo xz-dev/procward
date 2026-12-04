@@ -43,14 +43,37 @@ def build(tree, target, mode):
             f"--remap-path-prefix={tree}=C:/procward-src",
             "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
         ]
-        if mode == "lld":
-            flags += ["-Clinker=rust-lld", "-Clink-arg=/pdbsourcepath:C:/procward-src"]
         env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     prefix = ["cargo", "build", "--locked", "--target", target, "--bin", "procward"]
     for profile in ("dist", "dev"):
         subprocess.run([*prefix, "--profile", profile], cwd=tree, env=env, check=True)
     root = Path(env["CARGO_TARGET_DIR"]) / target
     return [root / name for name in ("dist/procward.exe", "debug/procward.exe", "debug/procward.pdb")]
+
+
+def compare(first, second):
+    equal = []
+    for name, x, y in zip(("dist/procward.exe", "debug/procward.exe", "debug/procward.pdb"), first, second, strict=True):
+        matching = x == y
+        print(f"{name}: equal={matching} {hashlib.sha256(x).hexdigest()} {hashlib.sha256(y).hexdigest()}", flush=True)
+        equal.append(matching)
+    return all(equal)
+
+
+def build_at_fixed_root(trees, target, cdb):
+    """Rebuild entire trees without reusing objects at the same physical path."""
+    root = trees[0].parent / "canonical-build-root"
+    outputs = []
+    for tree in trees:
+        command("git", "worktree", "add", "--detach", str(root), os.environ["GITHUB_SHA"], cwd=tree)
+        try:
+            files = build(root, target, "msvc")
+            outputs.append([f.read_bytes() for f in files])
+            if cdb:
+                verify_symbols(cdb, files[1])
+        finally:
+            command("git", "worktree", "remove", "--force", str(root), cwd=tree)
+    return compare(*outputs) and cdb is not None
 
 
 def main():
@@ -68,23 +91,27 @@ def main():
     cdb = native_debugger({"x86_64": "x64", "aarch64": "arm64"}[args.target.split("-")[0]])
     print(f"Native CDB: {cdb or 'not available'}", flush=True)
     proven = []
-    for mode in ("baseline", "msvc", "lld"):
+    for mode in ("baseline", "msvc"):
         print(f"=== {mode} ===", flush=True)
         try:
             first, second = [build(t, args.target, mode) for t in trees]
-            equal = []
-            for a, b in zip(first, second, strict=True):
-                x, y = a.read_bytes(), b.read_bytes()
-                matching = x == y
-                print(f"{a.parent.name}/{a.name}: equal={matching} {hashlib.sha256(x).hexdigest()} {hashlib.sha256(y).hexdigest()}", flush=True)
-                equal.append(matching)
-            if cdb and (mode == "baseline" or all(equal)):
+            payloads = [[f.read_bytes() for f in files] for files in (first, second)]
+            equal = compare(*payloads)
+            if mode == "msvc" and not equal:
+                for index, tree in enumerate(trees):
+                    token = tree.name.encode()
+                    pdb = payloads[index][-1]
+                    print(f"PDB references to {tree.name!r}: ASCII={pdb.count(token)} UTF16={pdb.count(tree.name.encode('utf-16le'))}", flush=True)
+            if cdb:
                 for files in (first, second):
                     verify_symbols(cdb, files[1])
-                if all(equal) and mode != "baseline":
+                if equal and mode != "baseline":
                     proven.append(mode)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
             print(f"{mode}: {exc}\n{getattr(exc, 'stdout', '') or ''}", flush=True)
+    print("=== msvc-fixed-root ===", flush=True)
+    if build_at_fixed_root(trees, args.target, cdb):
+        proven.append("msvc-fixed-root")
     if not proven:
         sys.exit("No candidate proved byte-identical dist/debug PE and PDB with native symbol resolution")
     print(f"Verified native candidate(s): {', '.join(proven)}", flush=True)
