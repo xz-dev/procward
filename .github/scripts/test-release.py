@@ -22,6 +22,7 @@ def load(name):
 
 release = load("release-assets")
 dist = load("build-dist")
+windows_release = load("build-windows-release")
 
 
 def build_fixture_set(root):
@@ -70,6 +71,20 @@ class ReleaseTests(unittest.TestCase):
         # libutil's soname differs across supported FreeBSD releases.
         self.assertNotIn("libutil.so.9", dist.ALLOWED_NEEDED)
         self.assertNotIn("libutil.so.7", dist.ALLOWED_NEEDED)
+
+    def test_windows_debugger_requires_pdb_symbol_and_rust_line(self):
+        lines = [
+            r"(private pdb symbols) C:\fixture\procward.pdb",
+            "00007ff7`489360b0 procward!procward::main (void)",
+            r"[C:\procward-src\src\main.rs @ 39]",
+        ]
+        with patch.dict(windows_release.os.environ, {"ProgramFiles(x86)": "C:/Program Files (x86)"}):
+            with patch.object(windows_release.subprocess, "check_output", return_value="\n".join(lines)):
+                windows_release.verify_symbols(Path("procward.exe"), "x64")
+            for i in range(len(lines)):
+                with (patch.object(windows_release.subprocess, "check_output", return_value="\n".join(lines[:i] + lines[i + 1:])),
+                      self.assertRaisesRegex(RuntimeError, "did not load the PDB")):
+                    windows_release.verify_symbols(Path("procward.exe"), "arm64")
 
     def test_packaging_requires_unchanged_measured_binary(self):
         with tempfile.TemporaryDirectory() as directory:

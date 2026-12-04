@@ -37,7 +37,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, test and package native Windows in the reproducible layout
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python3 .github/scripts/build-windows-release.py '${{ matrix.target }}'
       - name: Source, executor and toolchain
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           git rev-parse HEAD
@@ -45,11 +50,14 @@ jobs:
           rustc -vV
           test "$(rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
       - name: Measure and build smallest distribution
+        if: runner.os != 'Windows'
         shell: bash
         run: python3 .github/scripts/build-dist.py '${{ matrix.target }}' --measure
       - name: Full suite against dist binaries
+        if: runner.os != 'Windows'
         run: cargo test --locked --profile dist --target '${{ matrix.target }}' --all-targets -- --nocapture
       - name: Freeze release and debug packages only after fixtures pass
+        if: runner.os != 'Windows'
         shell: bash
         run: python3 .github/scripts/build-dist.py '${{ matrix.target }}' --package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

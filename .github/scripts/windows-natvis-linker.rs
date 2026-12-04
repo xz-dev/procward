@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Branch-only probe: stabilize rustc's temporary Natvis paths before LLD sees them.
+// Stabilize rustc's temporary Natvis paths before the Windows release link.
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -44,7 +44,7 @@ fn natvis(arg: &str, dest: &Path) -> io::Result<Option<String>> {
     Ok(Some(format!("{flag}:{}", copy.display())))
 }
 
-fn response(source: &Path, dest: &Path) -> io::Result<(PathBuf, usize)> {
+fn response(source: &Path, dest: &Path) -> io::Result<PathBuf> {
     let bytes = fs::read(source)?;
     let le = bytes
         .strip_prefix(&[0xff, 0xfe])
@@ -61,7 +61,7 @@ fn response(source: &Path, dest: &Path) -> io::Result<(PathBuf, usize)> {
             .collect::<Vec<_>>(),
     )
     .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
-    let mut count = 0;
+    let mut changed = false;
     let mut mapped = String::new();
     for line in args.split_inclusive('\n') {
         let (value, ending) = line
@@ -69,7 +69,7 @@ fn response(source: &Path, dest: &Path) -> io::Result<(PathBuf, usize)> {
             .map_or((line, ""), |val| (val, "\n"));
         let quoted = value.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
         if let Some(rewrite) = natvis(quoted.unwrap_or(value), dest)? {
-            count += 1;
+            changed = true;
             if quoted.is_some() {
                 mapped.push('"');
             }
@@ -82,8 +82,8 @@ fn response(source: &Path, dest: &Path) -> io::Result<(PathBuf, usize)> {
             mapped.push_str(line);
         }
     }
-    if count == 0 {
-        return Ok((source.to_owned(), 0));
+    if !changed {
+        return Ok(source.to_owned());
     }
     let path = dest.join("normalized-linker-arguments");
     let normalized: Vec<u8> = std::iter::once(0xfeff)
@@ -91,22 +91,20 @@ fn response(source: &Path, dest: &Path) -> io::Result<(PathBuf, usize)> {
         .flat_map(u16::to_le_bytes)
         .collect();
     fs::write(&path, normalized)?;
-    Ok((path, count))
+    Ok(path)
 }
 
 fn run() -> io::Result<i32> {
-    let required = env::var_os("PROCWARD_TEST_REQUIRE_NATVIS").is_some();
     let var = |key| {
         env::var_os(key)
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, key))
     };
-    let lld = var("PROCWARD_TEST_REAL_LLD")?;
-    let dest = var("PROCWARD_TEST_NATVIS_ROOT")?;
+    let lld = var("PROCWARD_WINDOWS_LLD")?;
+    let dest = var("PROCWARD_WINDOWS_NATVIS")?;
     fs::create_dir_all(&dest)?;
     let mut cmd = Command::new(lld);
     cmd.args(["-flavor", "link"]);
-    let mut count = 0;
     for arg in env::args_os().skip(1) {
         let mut replacement = None;
         if let Some(text) = arg.to_str() {
@@ -115,23 +113,15 @@ fn run() -> io::Result<i32> {
                 .map(Path::new)
                 .filter(|p| p.file_name() == Some(OsStr::new("linker-arguments")))
             {
-                let (file, changed) = response(path, &dest)?;
-                count += changed;
+                let file = response(path, &dest)?;
                 let mut parameter = OsString::from("@");
                 parameter.push(file);
                 replacement = Some(parameter);
             } else if let Some(mapped) = natvis(text, &dest)? {
-                count += 1;
                 replacement = Some(mapped.into());
             }
         }
         cmd.arg(replacement.unwrap_or(arg));
-    }
-    if required && count == 0 {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "debug link did not normalize any Rust Natvis arguments",
-        ));
     }
     Ok(cmd.status()?.code().unwrap_or(1))
 }
@@ -140,7 +130,7 @@ fn main() {
     match run() {
         Ok(code) => process::exit(code),
         Err(error) => {
-            eprintln!("Natvis normalization probe: {error}");
+            eprintln!("Windows Natvis input normalization: {error}");
             process::exit(1);
         }
     }

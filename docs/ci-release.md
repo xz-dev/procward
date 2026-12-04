@@ -50,6 +50,10 @@ are retained in `measurements.json` alongside dependency inspection output.
 explicit. Tests ignore the panic setting; the shipped binary keeps unwinding.
 Abort remains deferred until a controller-panic fault seam proves cleanup safety.
 Debug flavour uses the unoptimized dev profile with debuginfo, not stripped dist.
+Windows release debug builds keep `opt-level = 0` and use ThinLTO and the pinned
+Rust toolchain's LLD. The release helper builds in a fresh, canonical worktree
+and gives generated Rust Natvis files stable paths before linking. It verifies
+that CDB can load the packaged build's PDB and resolve a Rust source line.
 Windows debug zips include `procward.pdb` beside the executable (presence/size
 asserted). macOS debug builds set `split-debuginfo = "packed"` and include the
 Apple-standard `procward.dSYM` bundle, checked with `dwarfdump --verify`.
