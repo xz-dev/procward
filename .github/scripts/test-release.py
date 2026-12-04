@@ -171,6 +171,21 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(debugging[:len(ordinary)], ordinary)
             self.assertIn("-Clinker=probe-linker.exe", debugging)
 
+    def test_windows_release_fingerprints_the_selected_msvc_toolset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "MSVC" / "14.52.37025"
+            lib = root / "lib" / "arm64"
+            link = root / "bin" / "Hostarm64" / "arm64" / "link.exe"
+            link.parent.mkdir(parents=True)
+            link.write_bytes(b"first native linker")
+            one = release_inputs.windows_linkers("aarch64-pc-windows-msvc", [str(lib)])
+            self.assertEqual(one, {str(link): release.digest(link)})
+            link.write_bytes(b"changed native linker")
+            self.assertNotEqual(one, release_inputs.windows_linkers("aarch64-pc-windows-msvc", [str(lib)]))
+            link.unlink()
+            with self.assertRaisesRegex(RuntimeError, "could not identify native link.exe"):
+                release_inputs.windows_linkers("aarch64-pc-windows-msvc", [str(lib)])
+
     def test_release_input_records_ignore_run_identity_but_track_effective_tools(self):
         commands = {"rustc": "rustc 1.100.1", "cargo": "cargo 1.100.1", "git": "a" * 40,
                     "xcrun": "Apple SDK 123", "xcodebuild": "Xcode 17"}
@@ -184,7 +199,10 @@ class ReleaseTests(unittest.TestCase):
             for tool, version in (("rustc", "new Rust"), ("xcrun", "new SDK")):
                 with patch.dict(commands, {tool: version}):
                     self.assertNotEqual(one, release_inputs.input_record(target, "z", {}))
-            self.assertNotEqual(one, release_inputs.input_record(target, "z", {"ImageOS": "macos15", "ImageVersion": "changed"}))
+            image = release_inputs.input_record(target, "z", {"ImageOS": "native", "ImageVersion": "1"})
+            self.assertNotEqual(one, image)
+            self.assertEqual(image, release_inputs.input_record(target, "z", {"IMAGEOS": "native", "IMAGEVERSION": "1"}))
+            self.assertNotEqual(image, release_inputs.input_record(target, "z", {"IMAGEOS": "native", "IMAGEVERSION": "2"}))
             self.assertNotEqual(one, release_inputs.input_record(target, "z", {"RUSTFLAGS": "-C opt-level=2"}))
             with patch.object(release_inputs.zlib, "ZLIB_RUNTIME_VERSION", "changed"):
                 self.assertNotEqual(one, release_inputs.input_record(target, "z", {}))

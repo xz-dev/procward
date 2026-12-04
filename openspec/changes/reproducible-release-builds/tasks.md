@@ -2,7 +2,7 @@
 
 - [x] 1.1 Add a fixture that compares complete archives and their extracted members; prove it distinguishes ZIP metadata drift, changed payload bytes, and a digest or target-set mismatch.
 - [x] 1.2 Normalize ZIP timestamps, entry order and attributes at the shared packaging seam; verify equivalent inputs in different temporary paths with different mtimes produce identical ZIPs, preserve required members and executable modes, and pass the existing asset verification tests.
-- [ ] 1.3 Make the native Windows ordinary and debug link outputs deterministic without removing symbols; on x64 and ARM64, compare independent builds for exact PE and debug PDB equality and confirm that each debug executable still loads its matching PDB to resolve a known symbol.
+- [x] 1.3 Make the native Windows ordinary and debug link outputs deterministic without removing symbols; on x64 and ARM64, compare independent builds for exact PE and debug PDB equality and confirm that each debug executable still loads its matching PDB to resolve a known symbol.
 
 ## 2. Capture and verify independent builds
 
@@ -13,4 +13,9 @@
 
 - [x] 3.1 Connect the pre-tag verifier to documented tag preparation and the existing manifest-stage gate. Prove with event/workflow fixtures that only the exact annotated run pair is accepted, invalid or missing evidence blocks signing and publication, a non-publishing dry run cannot sign or publish, and ordinary CI is unchanged.
 - [ ] 3.2 Execute two clean non-publishing builds of the same candidate through all 12 target rows and existing fixtures, then independently verify 24 identical ZIPs and identical `SHA256SUMS`. Exercise the formal pre-sign comparison against the resulting evidence without creating a release; demonstrate both acceptance and mismatch rejection. Keep Linux lifecycle fixtures inside the existing full-system guests and report exact runs and inputs.
-- [ ] 3.3 Document the verified tag-preparation and recovery steps, supported build-input boundary, audit output, and release cost. Check documented commands against the workflow and helper entry points, review both `skills/procward/SKILL.md` and `skills/procward-dev/SKILL.md` against the diff, and record updates or no-change findings.
+- [x] 3.3 Document the verified tag-preparation and recovery steps, supported build-input boundary, audit output, and release cost. Check documented commands against the workflow and helper entry points, review both `skills/procward/SKILL.md` and `skills/procward-dev/SKILL.md` against the diff, and record updates or no-change findings.
+
+## Verification evidence
+
+- Native Windows: [run 47279075626](https://github.com/xz-dev/procward/actions/runs/47279075626) on `203dd66a6e95636a66c5f4f6cbe2ef6bed1ba101` ran two independent jobs per architecture. All four ZIPs matched byte for byte. The full ordinary Windows fixtures passed, and native CDB loaded the debug PDB and resolved `procward::main` to `src/main.rs(39)`.
+- Release documentation: verified the annotation format and push syntax against a disposable local repository, and checked the rehearsal CLI and workflow entry points. Updated the engineering skill; the CLI skill's commands and platform contract are unchanged.

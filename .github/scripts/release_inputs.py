@@ -14,6 +14,17 @@ def command(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT).strip()
 
 
+def windows_linkers(target, libraries):
+    arch = "arm64" if target.startswith("aarch64-") else "x64"
+    toolsets = {p.parents[1] for entry in libraries if len((p := Path(entry)).parents) >= 3
+                and p.name.lower() == arch and p.parent.name.lower() == "lib"
+                and p.parents[2].name.lower() == "msvc"}
+    binaries = sorted({exe for root in toolsets for exe in root.glob(f"bin/Host*/{arch}/link.exe")})
+    if not binaries:
+        raise RuntimeError("could not identify native link.exe in the selected MSVC toolset")
+    return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in binaries}
+
+
 def input_record(target, opt_level, env, dist_env=None):
     key = "CARGO_TARGET_" + target.replace("-", "_").upper()
     flags = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_LTO",
@@ -33,8 +44,11 @@ def input_record(target, opt_level, env, dist_env=None):
         "packaging": {"python": platform.python_version(), "zlib": zlib.ZLIB_RUNTIME_VERSION},
         "os": {"system": platform.system(), "release": platform.release(), "version": platform.version()},
     }
-    if "ImageOS" in env and "ImageVersion" in env:
-        record["hosted_image"] = [env["ImageOS"], env["ImageVersion"]]
+    # A plain copy of os.environ is case-sensitive, and Python uppercases its
+    # keys on Windows. Keep the actual hosted image even there.
+    uppercase = {name.upper(): value for name, value in env.items()}
+    if "IMAGEOS" in uppercase and "IMAGEVERSION" in uppercase:
+        record["hosted_image"] = [uppercase["IMAGEOS"], uppercase["IMAGEVERSION"]]
     if sys.platform == "win32":
         lld = env["PROCWARD_WINDOWS_LLD"]
         record["native_tools"] = {
@@ -44,8 +58,10 @@ def input_record(target, opt_level, env, dist_env=None):
             "canonical_source": str(root),
             "canonical_target": env["CARGO_TARGET_DIR"],
         }
-        if not record["native_tools"]["library_search"]:
+        libraries = record["native_tools"]["library_search"]
+        if not libraries:
             raise RuntimeError("missing Windows VC/SDK library search record")
+        record["native_tools"]["msvc_linkers"] = windows_linkers(target, libraries)
     elif sys.platform == "darwin":
         record["native_tools"] = {"compiler": command("xcrun", "clang", "--version"),
                                   "sdk_build": command("xcrun", "--show-sdk-build-version"),

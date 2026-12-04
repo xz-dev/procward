@@ -119,11 +119,20 @@ python3 .github/scripts/check-release-reproduction.py --repo xz-dev/procward \
   --rehearsals FIRST_RUN/FIRST_ATTEMPT SECOND_RUN/SECOND_ATTEMPT
 ```
 
-The verifier checks run identity, full-matrix success, the exact attempt's
-artifact digest, declared inputs, 24 ZIPs and `SHA256SUMS`. Keep both Actions
-artifacts until publication finishes. Only tag after the verifier passes and all
-other release checks pass. Include the emitted `Procward-Rehearsals:` line
-verbatim in the **annotated** stable tag. The tag-triggered manifest job repeats
+The verifier checks the exact runs and artifact digests, the full target matrix,
+the declared inputs, and all 24 ZIPs plus `SHA256SUMS`. It prints the commit,
+manifest SHA-256 and a `Procward-Rehearsals:` line. Keep those records with the
+release review and retain both Actions artifacts until publication finishes.
+Only tag after the verifier and all other checks pass and `HEAD` still matches
+the reviewed `main` commit. In the commands below, `tag` is the intended
+`vX.Y.Z` and `evidence_line` is the exact line emitted by the verifier:
+
+```sh
+git tag -a "$tag" -m "procward ${tag#v}" -m "$evidence_line"
+git push origin "refs/tags/$tag:refs/tags/$tag"
+```
+
+The tag-triggered manifest job repeats
 verification and compares the actual rebuilt bytes before enabling attestation
 or publication. This gate does not make attestation envelopes, crates.io
 archives, or GitHub-generated source archives reproducible.
@@ -131,9 +140,11 @@ archives, or GitHub-generated source archives reproducible.
 The matched inputs include the Rust and linker versions, SDK/guest package
 identity, packaging tools and profile choices. Linux and native Rustup jobs
 select the release [Rust version pin](../.github/scripts/release-rust-version);
-FreeBSD records the installed native packages and compiler. Windows additionally
-records its effective SDK library paths and canonical source/target layout;
-PDBs retain canonical paths even after random Natvis filenames are removed.
+FreeBSD records the installed native packages and compiler. Native jobs include
+the hosted image identity when the runner exports it. Windows also records the
+selected SDK library paths, SHA-256 hashes of the corresponding native MSVC
+linkers and bundled LLD, and the canonical source/target layout. PDBs retain
+canonical paths even after random Natvis filenames are removed.
 Normal push and pull-request CI do not run a second matrix.
 
 If a rehearsal is missing, expired, incomplete or mismatched, do not tag. Fix
