@@ -7,14 +7,16 @@
 
 - [x] 2.1 Add the shared notice/warning/error policy in front of the bounded writer. Verify its truth table with policy tests; fatal errors before option parsing completes must bypass suppression.
 - [x] 2.2 Pass invocation-local quiet state to the Unix anchor and use the same policy in both roles. Verify a surviving anchor respects the outer option and a nested public invocation without `--quiet` still reports its own warnings.
-- [ ] 2.3 Route Linux cgroup/pidfd fallback, macOS observer loss and Windows incomplete descendant confirmation through the notice policy. Use existing backend fixtures to verify debug-only output and retained deduplication; check fallback and task completion still work with debug off.
+- [x] 2.3 Route Linux cgroup/pidfd fallback, macOS observer loss and Windows incomplete descendant confirmation through the notice policy. Use existing backend fixtures to verify debug-only output and retained deduplication; check fallback and task completion still work with debug off.
 - [x] 2.4 Route denied signals, failed resumes, still-stopped descendants and leftover cgroups through the warning policy. Verify warning visibility with and without `--quiet` and check cleanup results independently of stderr: an unresolved survivor still cannot yield confirmed cleanup.
 
 ## 3. Verify integration without mistaking silence for success
 
 - [x] 3.1 Update backend-sensitive assertions in `tests/boundary.rs`, `tests/hazard.rs`, `tests/cgroup.rs` and terminal fixtures to use explicit debug or independent backend evidence. Verify each forced-backend case exercises the intended cleanup path; the redirected `TOSTOP` control must actually produce the debug line while the denied terminal write does not.
 - [x] 3.2 Remove fallback-line allowances from default-output tests (including CLI, platform and terminal comparisons). Run the relevant Linux integration suite in the prescribed full-system VM and the separate hazard run; verify blocked stderr, pipe flags, owner loss, cleanup timing and task-control results retain their existing guarantees.
-- [ ] 3.3 Run affected macOS observer-loss, FreeBSD signal/resume and Windows Job-confirmation tests on native platforms or their supported CI. Verify both the expected diagnostic class and the underlying cleanup outcome; do not count a skipped platform test as a pass.
+- [x] 3.3 Run affected macOS observer-loss, FreeBSD signal/resume and Windows Job-confirmation tests on native platforms or their supported CI. Verify both the expected diagnostic class and the underlying cleanup outcome; do not count a skipped platform test as a pass.
+
+Native evidence for `7b6cda5`: [CI run 47294223356](https://github.com/xz-dev/procward/actions/runs/47294223356) exercised `darwin_best_effort_tree_owner_loss_and_observer_loss` on Intel and Arm64 macOS, the signal-boundary, stopped-worker lifecycle and terminal resume fixtures on FreeBSD x64, and `descendant_denying_controller_access_keeps_status_and_job_cleanup` on Windows Arm64 (checkout and unpacked crate). The intentionally demonstrated Darwin pre-observation escape is not counted as product cleanup.
 
 ## 4. Document the compatibility change
 
