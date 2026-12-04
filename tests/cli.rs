@@ -259,6 +259,21 @@ fn help_and_version_do_not_launch_payload() {
 }
 
 #[test]
+fn help_and_version_accept_a_closed_stdout_pipe() {
+    for flag in ["--help", "--version"] {
+        let (reader, writer) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
+        drop(reader);
+        let output = command()
+            .arg(flag)
+            .stdout(Stdio::from(writer))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}: {output:?}");
+        assert!(output.stderr.is_empty(), "{flag}: {output:?}");
+    }
+}
+
+#[test]
 fn debug_and_quiet_preserve_command_streams_and_visible_errors() {
     let script = "printf 'command stdout\\n'; printf 'procward: command stderr\\n' >&2; exit 23";
     let direct = Command::new("/bin/sh")

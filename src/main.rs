@@ -61,13 +61,9 @@ fn main() -> ExitCode {
 }
 fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
     match args.as_slice() {
-        [flag] if flag == "--help" || flag == "-h" => {
-            println!("{USAGE}");
-            Ok(0)
-        }
+        [flag] if flag == "--help" || flag == "-h" => write_stdout(format_args!("{USAGE}\n")),
         [flag] if flag == "--version" || flag == "-V" => {
-            println!("procward {}", env!("CARGO_PKG_VERSION"));
-            Ok(0)
+            write_stdout(format_args!("procward {}\n", env!("CARGO_PKG_VERSION")))
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         [role, rest @ ..] if role == "__anchor" => owner::anchor(rest)
@@ -145,6 +141,16 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
             125,
             "expected run [options] -- <command> [args...]; see --help".into(),
         )),
+    }
+}
+
+fn write_stdout(message: std::fmt::Arguments<'_>) -> Result<u32, (u8, String)> {
+    use std::io::{self, Write};
+    let mut stdout = io::stdout().lock();
+    match stdout.write_fmt(message).and_then(|()| stdout.flush()) {
+        Ok(()) => Ok(0),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(0),
+        Err(error) => Err((125, format!("cannot write to stdout: {error}"))),
     }
 }
 
