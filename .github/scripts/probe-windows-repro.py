@@ -34,21 +34,31 @@ def verify_symbols(cdb, executable):
     print(pdb.group(0).strip(), resolved.group(0).strip(), flush=True)
 
 
-def build(tree, target, mode):
+def build(tree, target, linker):
     env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(tree / f"probe-{mode}")
+    target_dir = tree / "probe-natvis"
+    env["CARGO_TARGET_DIR"] = str(target_dir)
     env["CARGO_INCREMENTAL"] = "0"
     env["CARGO_PROFILE_DEV_LTO"] = "thin"
     flags = [
         f"--remap-path-prefix={tree}=C:/procward-src",
         "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
-        "-Clinker=rust-lld", "-Clink-arg=/pdbsourcepath:C:/procward-src",
+        "-Clink-arg=/pdbsourcepath:C:/procward-src",
     ]
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
-    prefix = ["cargo", "build", "--locked", "--target", target, "--bin", "procward"]
+    sysroot = Path(command("rustc", "--print", "sysroot", cwd=tree).strip())
+    lld = sysroot / "lib" / "rustlib" / target / "bin" / "rust-lld.exe"
+    if not lld.is_file():
+        raise RuntimeError(f"Missing native bundled LLD: {lld}")
+    env["PROCWARD_TEST_REAL_LLD"] = str(lld)
+    prefix = ["cargo", "rustc", "--locked", "--target", target, "--bin", "procward"]
     for profile in ("dist", "dev"):
-        subprocess.run([*prefix, "--profile", profile], cwd=tree, env=env, check=True)
-    root = Path(env["CARGO_TARGET_DIR"]) / target
+        env["PROCWARD_TEST_NATVIS_ROOT"] = str(target_dir / f"stable-natvis-{profile}")
+        if profile == "dev":
+            env["PROCWARD_TEST_REQUIRE_NATVIS"] = "1"
+        subprocess.run([*prefix, "--profile", profile, "--", f"-Clinker={linker}", "-Clinker-flavor=msvc"], cwd=tree, env=env, check=True)
+    print("Staged Natvis:", sorted(p.name for p in (target_dir / "stable-natvis-dev").glob("*.natvis")), flush=True)
+    root = target_dir / target
     return [root / name for name in ("dist/procward.exe", "debug/procward.exe", "debug/procward.pdb")]
 
 
@@ -61,7 +71,7 @@ def compare(first, second):
     return all(equal)
 
 
-def build_at_fixed_root(trees, target, cdb):
+def build_at_fixed_root(trees, target, cdb, linker):
     """Rebuild entire trees without reusing objects at the same physical path."""
     root = trees[0].parent / "canonical-build-root"
     evidence = Path(os.environ["RUNNER_TEMP"]) / "procward-pdb-comparison"
@@ -70,7 +80,7 @@ def build_at_fixed_root(trees, target, cdb):
     for index, tree in enumerate(trees, 1):
         command("git", "worktree", "add", "--detach", str(root), os.environ["GITHUB_SHA"], cwd=tree)
         try:
-            files = build(root, target, "lld-thin-lto")
+            files = build(root, target, linker)
             outputs.append([f.read_bytes() for f in files])
             (evidence / f"fixed-root-{index}.exe").write_bytes(outputs[-1][1])
             (evidence / f"fixed-root-{index}.pdb").write_bytes(outputs[-1][2])
@@ -95,18 +105,21 @@ def main():
         raise RuntimeError("Require two checkout paths with the same exact runner SHA")
     cdb = native_debugger({"x86_64": "x64", "aarch64": "arm64"}[args.target.split("-")[0]])
     print(f"Native CDB: {cdb or 'not available'}", flush=True)
+    linker = Path(os.environ["RUNNER_TEMP"]) / "procward-probe-linker.exe"
+    source = Path(__file__).with_name("probe-natvis-linker.rs").resolve()
+    subprocess.run(["rustc", "--edition=2024", str(source), "-o", str(linker)], check=True)
     proven = []
-    first, second = [build(t, args.target, "lld-thin-lto") for t in trees]
-    print("=== lld-thin-lto different checkout paths ===", flush=True)
+    first, second = [build(t, args.target, linker) for t in trees]
+    print("=== Natvis normalization: different checkout paths ===", flush=True)
     equal = compare(*[[f.read_bytes() for f in files] for files in (first, second)])
     if cdb:
         for files in (first, second):
             verify_symbols(cdb, files[1])
         if equal:
-            proven.append("lld-thin-lto different checkout paths")
-    print("=== lld-thin-lto fixed physical path ===", flush=True)
-    if build_at_fixed_root(trees, args.target, cdb):
-        proven.append("lld-thin-lto fixed physical path")
+            proven.append("Natvis normalization across different checkout paths")
+    print("=== Natvis normalization: fixed physical path ===", flush=True)
+    if build_at_fixed_root(trees, args.target, cdb, linker):
+        proven.append("Natvis normalization at fixed physical path")
     if not proven:
         sys.exit("No candidate proved byte-identical dist/debug PE and PDB with native symbol resolution")
     print(f"Verified native candidate(s): {', '.join(proven)}", flush=True)
