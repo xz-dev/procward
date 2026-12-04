@@ -67,10 +67,12 @@ CI; no auto-merge is configured. SHA-pinned `uses:` references keep their versio
 `# v7.0.2`, etc.) so Dependabot can update the SHA and version comment together.
 
 Cargo uses registry dependencies for both the source checkout and the published
-crate. `process-wrap` 11 includes the Windows Job-empty fix. Review future
-`rustix` releases for the FreeBSD `PROC_REAP_KILL` no-failure sentinel fix before
-removing the local compatibility binding. The historical vendor snapshots and
-patch reports under `third_party/` are not used by either build. The Windows and FreeBSD CI rows each run their targeted
+crate. `process-wrap` 11 includes the Windows Job-empty fix. Its historical
+patch reports remain under `third_party/process-wrap/`; the unused 10.0.1 source
+snapshot lives in Git history only. Review future `rustix` releases for the
+FreeBSD `PROC_REAP_KILL` no-failure sentinel fix before removing the local
+compatibility binding. The historical rustix snapshot is not used by either
+build. The Windows and FreeBSD CI rows each run their targeted
 regression from the unpacked Cargo package. Refresh Cargo.lock and the dependency
 licence inventory/bundle when changing dependencies.
 

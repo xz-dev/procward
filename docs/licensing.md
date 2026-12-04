@@ -27,7 +27,8 @@ Process-wrap's COPYRIGHT identifies Windows Job/thread routines under
 process-wrap 11; its original licence and copyright are retained in the bundle.
 [Patch notes](../third_party/process-wrap/PROCWARD-PATCH.md) and the
 [historical report](../third_party/process-wrap/UPSTREAM.md) document the earlier
-vendored workaround. Recheck per-file exceptions and notices before release.
+vendored workaround; its 10.0.1 source snapshot is retained in Git history, not
+in the current build. Recheck per-file exceptions and notices before release.
 
 Rustix comes from the registry. Procward uses a narrow FreeBSD binding for
 `PROC_REAP_KILL` until rustix handles the no-failed-PID sentinel. Its earlier
