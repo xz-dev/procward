@@ -22,7 +22,7 @@ def verify_symbols(executable, arch):
     ], cwd=executable.parent, text=True, errors="replace", stderr=subprocess.STDOUT)
     pdb = re.search(r"\((?:private )?pdb symbols(?: & lines)?\)[^\r\n]*[\\/]procward\.pdb", output, re.IGNORECASE)
     symbol = re.search(r"(?im)^\s*[\da-f`]+\s+procward!procward::main(?:\s|$)", output)
-    line = re.search(r"(?i)src[\\/]main\.rs\s*@\s*\d+", output)
+    line = re.search(r"(?i)src[\\/]main\.rs(?:\(\d+\)|\s*@\s*\d+)", output)
     if not (pdb and symbol and line):
         raise RuntimeError(f"CDB did not load the PDB and resolve procward::main to a Rust source line:\n{output}")
     print(pdb.group(0).strip(), symbol.group(0).strip(), line.group(0), flush=True)

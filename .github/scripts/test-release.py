@@ -193,7 +193,7 @@ class ReleaseTests(unittest.TestCase):
         lines = [
             r"(private pdb symbols) C:\fixture\procward.pdb",
             "00007ff7`489360b0 procward!procward::main (void)",
-            r"[C:\procward-src\src\main.rs @ 39]",
+            r"C:\procward-src\src\main.rs(39)",
         ]
         with patch.dict(windows_release.os.environ, {"ProgramFiles(x86)": "C:/Program Files (x86)"}):
             with patch.object(windows_release.subprocess, "check_output", return_value="\n".join(lines)):
