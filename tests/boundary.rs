@@ -108,6 +108,15 @@ exit 23"#;
             script: &str,
             debug: bool,
         ) -> Option<Self> {
+            #[cfg(target_os = "freebsd")]
+            let _spawn = {
+                // A concurrent fork can inherit a writable copy until exec, which
+                // FreeBSD can reject with ETXTBSY. Serialize copy through spawn.
+                static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                SPAWN_LOCK
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
             let dir = std::env::temp_dir()
                 .join(format!("procward-boundary-{}-{tag}", std::process::id()));
             fs::create_dir(&dir).unwrap();
