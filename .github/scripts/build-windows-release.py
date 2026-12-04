@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 
 TOOLCHAIN = Path(__file__).with_name("release-rust-version").read_text().strip()
@@ -69,7 +70,7 @@ def build(workspace, target):
                    CARGO_ENCODED_RUSTFLAGS=encoded_flags(root, target),
                    PROCWARD_WINDOWS_DEBUG_RUSTFLAGS=encoded_flags(root, target, debug_linker=linker))
         print(f"Canonical Windows release source: {root}; target: {work}; LLD: {lld}", flush=True)
-        dist = ["python3", ".github/scripts/build-dist.py", target]
+        dist = [sys.executable, ".github/scripts/build-dist.py", target]
         subprocess.run([*dist, "--measure"], cwd=root, env=env, check=True)
         artifacts = root / "artifacts" / target
         env["CARGO_PROFILE_DIST_OPT_LEVEL"] = (artifacts / "opt-level").read_text().strip()

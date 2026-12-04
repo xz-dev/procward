@@ -39,8 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build, test and package native Windows in the reproducible layout
         if: runner.os == 'Windows'
-        shell: bash
-        run: python3 .github/scripts/build-windows-release.py '${{ matrix.target }}'
+        shell: pwsh
+        run: python .github/scripts/build-windows-release.py '${{ matrix.target }}'
       - name: Source, executor and toolchain
         if: runner.os != 'Windows'
         shell: bash
