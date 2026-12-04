@@ -14,7 +14,7 @@ def command(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT).strip()
 
 
-def input_record(target, opt_level, env):
+def input_record(target, opt_level, env, dist_env=None):
     key = "CARGO_TARGET_" + target.replace("-", "_").upper()
     flags = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_LTO",
              "CARGO_PROFILE_DEV_OPT_LEVEL", key + "_LINKER", key + "_RUSTFLAGS")
@@ -28,7 +28,8 @@ def input_record(target, opt_level, env):
         "rustc": command("rustc", "-vV"),
         "cargo": command("cargo", "-V"),
         "dist_opt_level": opt_level,
-        "flags": {name: env[name] for name in flags if name in env},
+        "dist_flags": {name: dist_env[name] for name in flags if dist_env is not None and name in dist_env},
+        "debug_flags": {name: env[name] for name in flags if name in env},
         "packaging": {"python": platform.python_version(), "zlib": zlib.ZLIB_RUNTIME_VERSION},
         "os": {"system": platform.system(), "release": platform.release(), "version": platform.version()},
     }
@@ -63,6 +64,6 @@ def input_record(target, opt_level, env):
     return record
 
 
-def write_inputs(output, target, opt_level, env):
-    record = input_record(target, opt_level, env)
+def write_inputs(output, target, opt_level, env, dist_env=None):
+    record = input_record(target, opt_level, env, dist_env)
     (output / "build-inputs.json").write_bytes((json.dumps(record, sort_keys=True, indent=2) + "\n").encode("utf-8"))

@@ -96,7 +96,7 @@ library may be required. Inspection output travels with dry-run artifacts.
 ```sh
 gh workflow run release.yml --ref main
 gh run list --workflow release.yml
-gh run download RUN_ID --name release-dry-run --dir dry-run
+gh run download RUN_ID --name release-dry-run-attempt-ATTEMPT --dir dry-run
 ```
 
 A manual dispatch always builds/tests/packages all twelve targets but cannot sign
@@ -106,6 +106,40 @@ conditions, and build/fan-in jobs have read-only permissions. This exercises the
 same size selection, dependency inspection, zip contents, missing-target checks
 and checksum verification as a release. It does **not** exercise OIDC issuance,
 attestation upload, draft creation or publication; those require a real tag.
+
+## Reproduce a release candidate before tagging
+
+Run the non-publishing workflow **twice**, in independent dispatches on the same
+reviewed `main` commit. Use fresh build outputs; a rerun of the same run is not
+another rehearsal. After both finish, check out that exact release commit and
+pass the two run/attempt pairs to the read-only verifier:
+
+```sh
+python3 .github/scripts/check-release-reproduction.py --repo xz-dev/procward \
+  --rehearsals FIRST_RUN/FIRST_ATTEMPT SECOND_RUN/SECOND_ATTEMPT
+```
+
+The verifier checks run identity, full-matrix success, the exact attempt's
+artifact digest, declared inputs, 24 ZIPs and `SHA256SUMS`. Keep both Actions
+artifacts until publication finishes. Only tag after the verifier passes and all
+other release checks pass. Include the emitted `Procward-Rehearsals:` line
+verbatim in the **annotated** stable tag. The tag-triggered manifest job repeats
+verification and compares the actual rebuilt bytes before enabling attestation
+or publication. This gate does not make attestation envelopes, crates.io
+archives, or GitHub-generated source archives reproducible.
+
+The matched inputs include the Rust and linker versions, SDK/guest package
+identity, packaging tools and profile choices. Linux and native Rustup jobs
+select the release [Rust version pin](../.github/scripts/release-rust-version);
+FreeBSD records the installed native packages and compiler. Windows additionally
+records its effective SDK library paths and canonical source/target layout;
+PDBs retain canonical paths even after random Natvis filenames are removed.
+Normal push and pull-request CI do not run a second matrix.
+
+If a rehearsal is missing, expired, incomplete or mismatched, do not tag. Fix
+a byte mismatch or collect two fresh runs with matching inputs after an image
+change. If an existing tag's rebuild cannot match its bound rehearsals, the
+workflow fails closed: do not move the tag or bypass comparison.
 
 ## One-time owner prerequisite
 

@@ -27,21 +27,22 @@ def verify_symbols(executable, arch):
     print(pdb.group(0).strip(), symbol.group(0).strip(), line.group(0), flush=True)
 
 
-def encoded_flags(root, linker, target):
+def encoded_flags(root, target, debug_linker=None):
     # CARGO_ENCODED_RUSTFLAGS replaces target rustflags, including CRT linkage.
     config = tomllib.loads((root / ".cargo/config.toml").read_text())
-    return "\x1f".join([
+    flags = [
         *config["target"][target]["rustflags"],
-        f"--remap-path-prefix={root}=C:/procward-src", f"-Clinker={linker}", "-Clinker-flavor=msvc",
+        f"--remap-path-prefix={root}=C:/procward-src",
         "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
-        "-Clink-arg=/pdbsourcepath:C:/procward-src",
-    ])
+    ]
+    if debug_linker is not None:
+        flags += [f"-Clinker={debug_linker}", "-Clinker-flavor=msvc", "-Clink-arg=/pdbsourcepath:C:/procward-src"]
+    return "\x1f".join(flags)
 
 
 def build(workspace, target):
     subprocess.run(["rustup", "toolchain", "install", TOOLCHAIN, "--profile", "minimal", "--no-self-update"], check=True)
-    env = dict(os.environ, RUSTUP_TOOLCHAIN=TOOLCHAIN, CARGO_INCREMENTAL="0",
-               CARGO_PROFILE_DEV_LTO="thin", CARGO_PROFILE_DEV_OPT_LEVEL="0")
+    env = dict(os.environ, RUSTUP_TOOLCHAIN=TOOLCHAIN, CARGO_INCREMENTAL="0")
     # The ordinary and debug flavours must run under the same pinned native compiler.
     rustc = subprocess.check_output(["rustc", "-vV"], env=env, text=True)
     print(rustc, flush=True)
@@ -65,7 +66,8 @@ def build(workspace, target):
             raise RuntimeError(f"missing MSVC-mode LLD in the pinned Rust toolchain: {lld}")
         stable_natvis = work / "stable-natvis"
         env.update(CARGO_TARGET_DIR=str(work), PROCWARD_WINDOWS_LLD=str(lld), PROCWARD_WINDOWS_NATVIS=str(stable_natvis),
-                   CARGO_ENCODED_RUSTFLAGS=encoded_flags(root, linker, target))
+                   CARGO_ENCODED_RUSTFLAGS=encoded_flags(root, target),
+                   PROCWARD_WINDOWS_DEBUG_RUSTFLAGS=encoded_flags(root, target, debug_linker=linker))
         print(f"Canonical Windows release source: {root}; target: {work}; LLD: {lld}", flush=True)
         dist = ["python3", ".github/scripts/build-dist.py", target]
         subprocess.run([*dist, "--measure"], cwd=root, env=env, check=True)

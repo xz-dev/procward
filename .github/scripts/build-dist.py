@@ -183,6 +183,10 @@ def main():
         debug_env = env.copy()
         if "darwin" in target:
             debug_env["CARGO_PROFILE_DEV_SPLIT_DEBUGINFO"] = "packed"
+        if "windows" in target and "PROCWARD_WINDOWS_DEBUG_RUSTFLAGS" in env:
+            # Keep the existing MSVC toolchain for the shipped dist binary and fixtures.
+            debug_env.update(CARGO_ENCODED_RUSTFLAGS=env["PROCWARD_WINDOWS_DEBUG_RUSTFLAGS"],
+                             CARGO_PROFILE_DEV_LTO="thin", CARGO_PROFILE_DEV_OPT_LEVEL="0")
         run("cargo", "build", "--locked", "--target", target, "--bins", "--examples", env=debug_env)
         debug = root / "debug" / ("procward" + extension)
         debug_symbols(debug, target)
@@ -190,7 +194,7 @@ def main():
         report["debug_zip_bytes"] = package(debug, target, True, output)
         from release_inputs import write_inputs
 
-        write_inputs(output, target, chosen, debug_env)
+        write_inputs(output, target, chosen, debug_env, dist_env=env)
     (output / "dependencies.txt").write_text(dependency_report)
     (output / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = f"## {target} — dist\n\n| opt-level | binary bytes | startup median ms |\n| --- | ---: | ---: |\n"

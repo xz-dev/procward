@@ -2,6 +2,7 @@
 """External release boundaries: tag eligibility, missing targets, tampered bytes."""
 import importlib.util
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ def load(name):
 
 release = load("release-assets")
 dist = load("build-dist")
+reproduction = load("check-release-reproduction")
 release_inputs = load("release_inputs")
 windows_release = load("build-windows-release")
 
@@ -73,11 +75,101 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("libutil.so.9", dist.ALLOWED_NEEDED)
         self.assertNotIn("libutil.so.7", dist.ALLOWED_NEEDED)
 
+    def test_rehearsals_are_distinct_and_explicit_in_annotations(self):
+        self.assertEqual(reproduction.annotation_refs("release\n\nProcward-Rehearsals: 123/1 456/2"), [(123, 1), (456, 2)])
+        for lines in ("release", "Procward-Rehearsals: 123/1 123/2", "Procward-Rehearsals: 123/0 456/1",
+                      "Procward-Rehearsals: 123/1 456/1\nProcward-Rehearsals: 789/1 456/1"):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                reproduction.annotation_refs(lines)
+
+    def test_only_successful_exact_attempt_may_supply_evidence(self):
+        repo, source = "owner/project", "a" * 40
+        run = dict(id=123, run_attempt=2, path=reproduction.WORKFLOW, head_repository={"full_name": repo},
+                   event="workflow_dispatch", head_sha=source, head_branch="main", status="completed", conclusion="success")
+        jobs = [dict(name=name, conclusion=conclusion, head_sha=source, status="completed", run_attempt=2)
+                for names, conclusion in [(reproduction.REQUIRED, "success"), (reproduction.SKIPPED, "skipped")] for name in names]
+        artifact = dict(name="release-dry-run-attempt-2", id=8, expired=False, digest="sha256:" + "a" * 64)
+
+        def retrieve(run=run, jobs=jobs, listed=None):
+            pages = [run, [{"jobs": jobs}], [{"artifacts": [artifact] if listed is None else listed}]]
+            with patch.object(reproduction, "request", side_effect=pages):
+                return reproduction.successful_rehearsal(repo, (123, 2), source, "main")
+
+        self.assertEqual(retrieve(), artifact)
+        for differences in (dict(head_sha="b" * 40), dict(head_branch="wrong"), dict(conclusion="failure"),
+                            dict(event="push"), dict(run_attempt=1), dict(path=".github/workflows/other.yml")):
+            with self.subTest(differences=differences), self.assertRaisesRegex(ValueError, "not a successful"):
+                retrieve(run={**run, **differences})
+        for invalid_jobs in (jobs[1:], [{**jobs[0], "run_attempt": 1}, *jobs[1:]], [{**jobs[0], "conclusion": "failure"}, *jobs[1:]]):
+            with self.assertRaisesRegex(ValueError, "incomplete matrix"):
+                retrieve(jobs=invalid_jobs)
+        for invalid_artifacts in ([], [artifact, artifact], [{**artifact, "expired": True}], [{**artifact, "name": "release-dry-run-attempt-1"}]):
+            with self.assertRaisesRegex(ValueError, "missing, expired or ambiguous"):
+                retrieve(listed=invalid_artifacts)
+
+    def test_rehearsal_artifact_digest_is_verified_before_extracting(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as bundle:
+            bundle.writestr("SHA256SUMS", "test manifest")
+        blob = data.getvalue()
+        artifact = dict(id=7, digest="sha256:" + hashlib.sha256(blob).hexdigest())
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(reproduction.subprocess, "run", side_effect=lambda *a, stdout, **k: stdout.write(blob))):
+            root = Path(directory) / "verified"
+            reproduction.download("owner/project", artifact, root)
+            self.assertEqual((root / "SHA256SUMS").read_text(), "test manifest")
+            wrong = Path(directory) / "unverified"
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                reproduction.download("owner/project", {**artifact, "digest": "sha256:" + "b" * 64}, wrong)
+            self.assertFalse(wrong.exists())
+
+    def test_valid_rehearsals_and_formal_build_must_share_inputs_and_outputs(self):
+        source = "a" * 40
+        lock = release.digest(Path("Cargo.lock"))
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            first, second, formal = (parent / name for name in ("first", "second", "formal"))
+            build_fixture_set(first)
+            for target in release.TARGETS:
+                record = dict(schema=1, target=target, source=source, lockfile_sha256=lock, rustc="pinned", cargo="pinned",
+                              dist_opt_level="z", os={"version": "1"}, packaging={"zlib": "1"}, native_tools={"linker": "1"})
+                (first / target / "build-inputs.json").write_text(json.dumps(record))
+            shutil.copytree(first, second)
+            shutil.copytree(first, formal)
+
+            def verify():
+                inputs = [(first, 1), (second, 2)]
+                with (patch.object(reproduction, "successful_rehearsal", side_effect=[i for _, i in inputs]),
+                      patch.object(reproduction, "download", side_effect=lambda repo, index, root: shutil.copytree(inputs[index - 1][0], root))):
+                    return reproduction.verify("owner/project", [(123, 1), (456, 1)], source, "main", formal)
+
+            self.assertEqual(verify(), release.digest(first / "SHA256SUMS"))
+            target = release.TARGETS[0]
+            inputs = formal / target / "build-inputs.json"
+            good = inputs.read_bytes()
+            inputs.unlink()
+            with self.assertRaisesRegex(ValueError, "missing or invalid"):
+                verify()
+            changed = json.loads(good)
+            changed["packaging"]["zlib"] = "different"
+            inputs.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, f"{target}: packaging"):
+                verify()
+            inputs.write_bytes(good)
+            document = formal / "SHA256SUMS"
+            document.write_bytes(document.read_bytes() + b"tamper")
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS mismatch"):
+                verify()
+
     def test_windows_release_keeps_static_crt_flags(self):
         for target in windows_release.ARCH:
-            flags = windows_release.encoded_flags(Path.cwd(), Path("probe-linker.exe"), target).split("\x1f")
-            self.assertEqual(flags[:2], ["-C", "target-feature=+crt-static"])
-            self.assertIn("-Clink-arg=/Brepro", flags)
+            ordinary = windows_release.encoded_flags(Path.cwd(), target).split("\x1f")
+            debugging = windows_release.encoded_flags(Path.cwd(), target, debug_linker=Path("probe-linker.exe")).split("\x1f")
+            self.assertEqual(ordinary[:2], ["-C", "target-feature=+crt-static"])
+            self.assertIn("-Clink-arg=/Brepro", ordinary)
+            self.assertFalse(any(flag.startswith("-Clinker=") for flag in ordinary))
+            self.assertEqual(debugging[:len(ordinary)], ordinary)
+            self.assertIn("-Clinker=probe-linker.exe", debugging)
 
     def test_release_input_records_ignore_run_identity_but_track_effective_tools(self):
         commands = {"rustc": "rustc 1.100.1", "cargo": "cargo 1.100.1", "git": "a" * 40,

@@ -39,9 +39,37 @@ fn natvis(arg: &str, dest: &Path) -> io::Result<Option<String>> {
     {
         return Ok(None);
     }
+    fs::create_dir_all(dest)?;
     let copy = dest.join(file);
     fs::copy(path, &copy)?;
     Ok(Some(format!("{flag}:{}", copy.display())))
+}
+
+fn unquote(arg: &str) -> &str {
+    arg.strip_prefix('"')
+        .and_then(|word| word.strip_suffix('"'))
+        .unwrap_or(arg)
+}
+
+fn option<'a>(arg: &'a str, expected: &str) -> Option<&'a str> {
+    let (name, value) = unquote(arg).split_once(':')?;
+    name.eq_ignore_ascii_case(expected).then_some(value)
+}
+
+fn shipping_output(arg: &str) -> bool {
+    option(arg, "/out").and_then(|name| Path::new(name).file_name())
+        == Some(OsStr::new("procward.exe"))
+}
+
+fn capture_library_search<'a>(dest: &Path, args: impl Iterator<Item = &'a str>) -> io::Result<()> {
+    let mut paths: Vec<_> = args
+        .filter_map(|arg| option(arg, "/libpath"))
+        .map(str::to_owned)
+        .collect();
+    if let Some(lib) = env::var_os("LIB") {
+        paths.extend(env::split_paths(&lib).map(|p| p.display().to_string()));
+    }
+    fs::write(dest.join("library-search.txt"), paths.join("\n"))
 }
 
 fn response(source: &Path, dest: &Path) -> io::Result<PathBuf> {
@@ -61,6 +89,9 @@ fn response(source: &Path, dest: &Path) -> io::Result<PathBuf> {
             .collect::<Vec<_>>(),
     )
     .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
+    if !args.lines().any(shipping_output) {
+        return Ok(source.to_owned());
+    }
     let mut changed = false;
     let mut mapped = String::new();
     for line in args.split_inclusive('\n') {
@@ -85,6 +116,7 @@ fn response(source: &Path, dest: &Path) -> io::Result<PathBuf> {
     if !changed {
         return Ok(source.to_owned());
     }
+    capture_library_search(dest, args.lines())?;
     let path = dest.join("normalized-linker-arguments");
     let normalized: Vec<u8> = std::iter::once(0xfeff)
         .chain(mapped.encode_utf16())
@@ -102,16 +134,15 @@ fn run() -> io::Result<i32> {
     };
     let lld = var("PROCWARD_WINDOWS_LLD")?;
     let dest = var("PROCWARD_WINDOWS_NATVIS")?;
-    fs::create_dir_all(&dest)?;
-    if let Some(lib) = env::var_os("LIB") {
-        let paths: Vec<_> = env::split_paths(&lib)
-            .map(|p| p.display().to_string())
-            .collect();
-        fs::write(dest.join("library-search.txt"), paths.join("\n"))?;
-    }
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let direct_shipping = args
+        .iter()
+        .filter_map(|arg| arg.to_str())
+        .any(shipping_output);
+    let mut direct_changed = false;
     let mut cmd = Command::new(lld);
     cmd.args(["-flavor", "link"]);
-    for arg in env::args_os().skip(1) {
+    for arg in &args {
         let mut replacement = None;
         if let Some(text) = arg.to_str() {
             if let Some(path) = text
@@ -123,11 +154,15 @@ fn run() -> io::Result<i32> {
                 let mut parameter = OsString::from("@");
                 parameter.push(file);
                 replacement = Some(parameter);
-            } else if let Some(mapped) = natvis(text, &dest)? {
+            } else if direct_shipping && let Some(mapped) = natvis(text, &dest)? {
+                direct_changed = true;
                 replacement = Some(mapped.into());
             }
         }
-        cmd.arg(replacement.unwrap_or(arg));
+        cmd.arg(replacement.as_deref().unwrap_or(arg));
+    }
+    if direct_changed {
+        capture_library_search(&dest, args.iter().filter_map(|arg| arg.to_str()))?;
     }
     Ok(cmd.status()?.code().unwrap_or(1))
 }

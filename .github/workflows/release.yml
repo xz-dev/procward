@@ -207,8 +207,13 @@ jobs:
   manifest:
     needs: [eligibility, native, linux, musl, freebsd, riscv64, linux-hazard]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: packages-*
@@ -219,9 +224,16 @@ jobs:
           for dir in incoming/packages-*; do mv "$dir" "artifacts/${dir#incoming/packages-}"; done
           python3 .github/scripts/release-assets.py manifest
           python3 .github/scripts/release-assets.py verify
+      - name: Require reproduced bytes before attestation
+        if: needs.eligibility.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/check-release-reproduction.py \
+            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --against artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.eligibility.outputs.publish == 'true' && 'unsigned-release' || 'release-dry-run' }}
+          name: ${{ needs.eligibility.outputs.publish == 'true' && 'unsigned-release' || format('release-dry-run-attempt-{0}', github.run_attempt) }}
           path: artifacts/
           if-no-files-found: error
           compression-level: 0
