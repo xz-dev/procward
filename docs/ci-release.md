@@ -50,12 +50,19 @@ are retained in `measurements.json` alongside dependency inspection output.
 explicit. Tests ignore the panic setting; the shipped binary keeps unwinding.
 Abort remains deferred until a controller-panic fault seam proves cleanup safety.
 Debug flavour uses the unoptimized dev profile with debuginfo, not stripped dist.
+Windows release debug builds keep `opt-level = 0` and use ThinLTO and the pinned
+Rust toolchain's LLD. The release helper builds in a fresh, canonical worktree
+and gives generated Rust Natvis files stable paths before linking. It verifies
+that CDB can load the packaged build's PDB and resolve a Rust source line.
 Windows debug zips include `procward.pdb` beside the executable (presence/size
 asserted). macOS debug builds set `split-debuginfo = "packed"` and include the
 Apple-standard `procward.dSYM` bundle, checked with `dwarfdump --verify`.
 Linux/FreeBSD retain embedded DWARF; `readelf` asserts debug info/line sections.
 Symbol files are covered by the zip's checksum/provenance and compared byte-for-byte
-at fan-in; binaries inside are also individual attestation subjects.
+at fan-in; binaries inside are also individual attestation subjects. ZIP entries
+use a fixed timestamp, stable name order and portable modes. This makes packaging
+independent of file mtimes and host permissions; it does not make changed binary
+or symbol inputs reproducible.
 
 Local comparison, x86_64-unknown-linux-gnu, rustc 1.99.1 / LLVM 23.1.1, same
 source and profile except opt-level (2026-10-28):
@@ -89,7 +96,7 @@ library may be required. Inspection output travels with dry-run artifacts.
 ```sh
 gh workflow run release.yml --ref main
 gh run list --workflow release.yml
-gh run download RUN_ID --name release-dry-run --dir dry-run
+gh run download RUN_ID --name release-dry-run-attempt-ATTEMPT --dir dry-run
 ```
 
 A manual dispatch always builds/tests/packages all twelve targets but cannot sign
@@ -99,6 +106,54 @@ conditions, and build/fan-in jobs have read-only permissions. This exercises the
 same size selection, dependency inspection, zip contents, missing-target checks
 and checksum verification as a release. It does **not** exercise OIDC issuance,
 attestation upload, draft creation or publication; those require a real tag.
+
+## Reproduce a release candidate before tagging
+
+Run the non-publishing workflow **twice**, in independent dispatches on the same
+reviewed `main` commit. Use fresh build outputs; a rerun of the same run is not
+another rehearsal. After both finish, check out that exact release commit and
+pass the two run/attempt pairs to the read-only verifier:
+
+```sh
+python3 .github/scripts/check-release-reproduction.py --repo xz-dev/procward \
+  --rehearsals FIRST_RUN/FIRST_ATTEMPT SECOND_RUN/SECOND_ATTEMPT
+```
+
+The verifier checks the exact runs and artifact digests, the full target matrix,
+the declared inputs, and all 24 ZIPs plus `SHA256SUMS`. It prints the commit,
+manifest SHA-256 and a `Procward-Rehearsals:` line. Keep those records with the
+release review and retain both Actions artifacts until publication finishes.
+Only tag after the verifier and all other checks pass and `HEAD` still matches
+the reviewed `main` commit. In the commands below, `tag` is the intended
+`vX.Y.Z` and `evidence_line` is the exact line emitted by the verifier:
+
+```sh
+git tag -a "$tag" -m "procward ${tag#v}" -m "$evidence_line"
+git push origin "refs/tags/$tag:refs/tags/$tag"
+```
+
+The tag-triggered manifest job repeats
+verification and compares the actual rebuilt bytes before enabling attestation
+or publication. This gate does not make attestation envelopes, crates.io
+archives, or GitHub-generated source archives reproducible.
+
+The matched inputs include the Rust and linker versions, SDK/guest package
+identity, packaging tools and profile choices. Linux and native Rustup jobs
+select the release [Rust version pin](../.github/scripts/release-rust-version);
+FreeBSD records the installed native packages and compiler. Native jobs include
+the hosted image identity when the runner exports it. Windows also records the
+selected SDK library paths, SHA-256 hashes of the corresponding native MSVC
+linkers and bundled LLD, and the canonical source/target layout. PDBs retain
+canonical paths even after random Natvis filenames are removed.
+The lockfile digest must represent the committed `Cargo.lock`, either as LF or
+with the exact Windows CRLF checkout translation. Two builds for the same target
+still have to record the same actual lockfile digest.
+Normal push and pull-request CI do not run a second matrix.
+
+If a rehearsal is missing, expired, incomplete or mismatched, do not tag. Fix
+a byte mismatch or collect two fresh runs with matching inputs after an image
+change. If an existing tag's rebuild cannot match its bound rehearsals, the
+workflow fails closed: do not move the tag or bypass comparison.
 
 ## One-time owner prerequisite
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -113,14 +114,24 @@ def package(binary, target, debug, output):
         else:
             shutil.copy2(source, symbols)
     archive = output / f"procward-{target}{suffix}.zip"
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
-        bundle.write(frozen, binary.name)
-        if symbols:
-            for path in sorted(symbols.rglob("*")) if symbols.is_dir() else [symbols]:
-                if path.is_file():
-                    bundle.write(path, path.relative_to(output))
-        for source, name in [("LICENSE", "LICENSE"), ("README.md", "README.md"), ("docs/third-party-licenses.md", "third-party-licenses.md")]:
-            bundle.write(source, name)
+    entries = {
+        binary.name: frozen,
+        "LICENSE": Path("LICENSE"),
+        "README.md": Path("README.md"),
+        "third-party-licenses.md": Path("docs/third-party-licenses.md"),
+    }
+    if symbols:
+        for path in symbols.rglob("*") if symbols.is_dir() else [symbols]:
+            if path.is_file():
+                entries[path.relative_to(output).as_posix()] = path
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name, source in sorted(entries.items()):
+            # Do not copy the runner's file timestamps or permission modes.
+            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3  # ZIP UNIX attributes, including on Windows.
+            mode = 0o755 if name == binary.name else 0o644
+            entry.external_attr = (stat.S_IFREG | mode) << 16
+            bundle.writestr(entry, source.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None or bundle.read(binary.name) != frozen.read_bytes():
             raise RuntimeError(f"zip round trip failed: {archive}")
@@ -172,11 +183,18 @@ def main():
         debug_env = env.copy()
         if "darwin" in target:
             debug_env["CARGO_PROFILE_DEV_SPLIT_DEBUGINFO"] = "packed"
+        if "windows" in target and "PROCWARD_WINDOWS_DEBUG_RUSTFLAGS" in env:
+            # Keep the existing MSVC toolchain for the shipped dist binary and fixtures.
+            debug_env.update(CARGO_ENCODED_RUSTFLAGS=env["PROCWARD_WINDOWS_DEBUG_RUSTFLAGS"],
+                             CARGO_PROFILE_DEV_LTO="thin", CARGO_PROFILE_DEV_OPT_LEVEL="0")
         run("cargo", "build", "--locked", "--target", target, "--bins", "--examples", env=debug_env)
         debug = root / "debug" / ("procward" + extension)
         debug_symbols(debug, target)
         dependency_report += dependencies(debug, target)
         report["debug_zip_bytes"] = package(debug, target, True, output)
+        from release_inputs import write_inputs
+
+        write_inputs(output, target, chosen, debug_env, dist_env=env)
     (output / "dependencies.txt").write_text(dependency_report)
     (output / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = f"## {target} — dist\n\n| opt-level | binary bytes | startup median ms |\n| --- | ---: | ---: |\n"

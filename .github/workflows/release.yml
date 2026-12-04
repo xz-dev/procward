@@ -37,19 +37,29 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, test and package native Windows in the reproducible layout
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python .github/scripts/build-windows-release.py '${{ matrix.target }}'
       - name: Source, executor and toolchain
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           git rev-parse HEAD
-          rustup update stable --no-self-update
-          rustc -vV
-          test "$(rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
+          release_rust=$(<.github/scripts/release-rust-version)
+          rustup toolchain install "$release_rust" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$release_rust" >> "$GITHUB_ENV"
+          rustup run "$release_rust" rustc -vV
+          test "$(rustup run "$release_rust" rustc -vV | sed -n 's/host: //p')" = '${{ matrix.target }}'
       - name: Measure and build smallest distribution
+        if: runner.os != 'Windows'
         shell: bash
         run: python3 .github/scripts/build-dist.py '${{ matrix.target }}' --measure
       - name: Full suite against dist binaries
+        if: runner.os != 'Windows'
         run: cargo test --locked --profile dist --target '${{ matrix.target }}' --all-targets -- --nocapture
       - name: Freeze release and debug packages only after fixtures pass
+        if: runner.os != 'Windows'
         shell: bash
         run: python3 .github/scripts/build-dist.py '${{ matrix.target }}' --package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -197,8 +207,13 @@ jobs:
   manifest:
     needs: [eligibility, native, linux, musl, freebsd, riscv64, linux-hazard]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: packages-*
@@ -209,9 +224,16 @@ jobs:
           for dir in incoming/packages-*; do mv "$dir" "artifacts/${dir#incoming/packages-}"; done
           python3 .github/scripts/release-assets.py manifest
           python3 .github/scripts/release-assets.py verify
+      - name: Require reproduced bytes before attestation
+        if: needs.eligibility.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/check-release-reproduction.py \
+            --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --against artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.eligibility.outputs.publish == 'true' && 'unsigned-release' || 'release-dry-run' }}
+          name: ${{ needs.eligibility.outputs.publish == 'true' && 'unsigned-release' || format('release-dry-run-attempt-{0}', github.run_attempt) }}
           path: artifacts/
           if-no-files-found: error
           compression-level: 0
