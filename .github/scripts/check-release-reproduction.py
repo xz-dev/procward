@@ -38,7 +38,15 @@ def annotation_refs(text):
     return references(lines[0].removeprefix(ANNOTATION).split())
 
 
-def release_inputs(root, source, lock):
+def source_lock_digests(source):
+    # Check against the committed lockfile, not whichever line endings the
+    # verifier's own checkout used. Git for Windows may check out CRLF.
+    blob = subprocess.check_output(["git", "show", f"{source}:Cargo.lock"])
+    lf = blob.replace(b"\r\n", b"\n")
+    return (hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest())
+
+
+def release_inputs(root, source, lock_digests):
     inputs = {}
     for target in assets.TARGETS:
         path = root / target / "build-inputs.json"
@@ -46,16 +54,17 @@ def release_inputs(root, source, lock):
             data = json.loads(path.read_bytes())
         except (OSError, ValueError) as error:
             raise ValueError(f"missing or invalid build inputs: {target}") from error
+        expected_locks = lock_digests if target.endswith("-windows-msvc") else lock_digests[:1]
         if (not isinstance(data, dict) or data.get("schema") != 1 or data.get("source") != source
-                or data.get("target") != target or data.get("lockfile_sha256") != lock
+                or data.get("target") != target or data.get("lockfile_sha256") not in expected_locks
                 or not all(data.get(k) for k in ("rustc", "cargo", "dist_opt_level", "os", "packaging", "native_tools"))):
             raise ValueError(f"wrong source, lockfile or incomplete build inputs: {target}")
         inputs[target] = data
     return inputs
 
 
-def compare_inputs(first, other, source, lock):
-    a, b = release_inputs(first, source, lock), release_inputs(other, source, lock)
+def compare_inputs(first, other, source, lock_digests):
+    a, b = release_inputs(first, source, lock_digests), release_inputs(other, source, lock_digests)
     differences = []
     for target in assets.TARGETS:
         keys = [k for k in sorted(a[target].keys() | b[target].keys()) if a[target].get(k) != b[target].get(k)]
@@ -114,14 +123,14 @@ def download(repo, artifact, root):
 
 
 def verify(repo, refs, source, branch, formal=None):
-    lock = hashlib.sha256(Path("Cargo.lock").read_bytes()).hexdigest()
+    lock_digests = source_lock_digests(source)
     with tempfile.TemporaryDirectory() as temp:
         dirs = [Path(temp) / f"rehearsal-{slot}" for slot in range(2)]
         for ref, root in zip(refs, dirs, strict=True):
             artifact = successful_rehearsal(repo, ref, source, branch)
             download(repo, artifact, root)
         for root in [dirs[1]] + ([formal] if formal is not None else []):
-            compare_inputs(dirs[0], root, source, lock)
+            compare_inputs(dirs[0], root, source, lock_digests)
             assets.compare_archives(dirs[0], root)
         return assets.digest(dirs[0] / "SHA256SUMS")
 

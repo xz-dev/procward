@@ -145,6 +145,9 @@ the hosted image identity when the runner exports it. Windows also records the
 selected SDK library paths, SHA-256 hashes of the corresponding native MSVC
 linkers and bundled LLD, and the canonical source/target layout. PDBs retain
 canonical paths even after random Natvis filenames are removed.
+The lockfile digest must represent the committed `Cargo.lock`, either as LF or
+with the exact Windows CRLF checkout translation. Two builds for the same target
+still have to record the same actual lockfile digest.
 Normal push and pull-request CI do not run a second matrix.
 
 If a rehearsal is missing, expired, incomplete or mismatched, do not tag. Fix

@@ -124,13 +124,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(wrong.exists())
 
     def test_valid_rehearsals_and_formal_build_must_share_inputs_and_outputs(self):
-        source = "a" * 40
-        lock = release.digest(Path("Cargo.lock"))
+        source = reproduction.git("rev-parse", "HEAD")
+        native_lock, windows_lock = reproduction.source_lock_digests(source)
+        self.assertNotEqual(native_lock, windows_lock)
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
             first, second, formal = (parent / name for name in ("first", "second", "formal"))
             build_fixture_set(first)
             for target in release.TARGETS:
+                lock = windows_lock if target.endswith("-windows-msvc") else native_lock
                 record = dict(schema=1, target=target, source=source, lockfile_sha256=lock, rustc="pinned", cargo="pinned",
                               dist_opt_level="z", os={"version": "1"}, packaging={"zlib": "1"}, native_tools={"linker": "1"})
                 (first / target / "build-inputs.json").write_text(json.dumps(record))
@@ -156,6 +158,15 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"{target}: packaging"):
                 verify()
             inputs.write_bytes(good)
+            win = formal / "x86_64-pc-windows-msvc" / "build-inputs.json"
+            win_data = json.loads(win.read_bytes())
+            win.write_text(json.dumps({**win_data, "lockfile_sha256": "0" * 64}))
+            with self.assertRaisesRegex(ValueError, "wrong source, lockfile"):
+                verify()
+            win.write_text(json.dumps({**win_data, "lockfile_sha256": native_lock}))
+            with self.assertRaisesRegex(ValueError, "x86_64-pc-windows-msvc: lockfile_sha256"):
+                verify()
+            win.write_text(json.dumps(win_data))
             document = formal / "SHA256SUMS"
             document.write_bytes(document.read_bytes() + b"tamper")
             with self.assertRaisesRegex(ValueError, "SHA256SUMS mismatch"):
