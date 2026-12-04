@@ -41,6 +41,7 @@ exit 23"#;
     "$3" await "$2/go"
     exit 23"#;
     const DENIED: &str = "denied signals to privileged descendant";
+    const CLEANUP_TIMEOUT: &str = "procward: cleanup deadline expired: owned children remain";
     // Startup diagnostic when Linux selects the subreaper/pidfd backend instead of cgroup v2.
     const FALLBACK: &str = "procward: Linux cgroup v2 workload group unavailable (";
     // A real cgroup.kill is a kernel kill that credential checks cannot deny.
@@ -303,7 +304,7 @@ exit 23"#;
         } else {
             assert_eq!(run.child.wait().unwrap().code(), Some(125), "{stderr}");
             assert!(stderr.contains(DENIED), "{stderr}");
-            assert!(stderr.contains("cleanup deadline expired"), "{stderr}");
+            assert_eq!(stderr.matches(CLEANUP_TIMEOUT).count(), 1, "{stderr}");
             assert!(alive(root), "denied survivor was not alive at the deadline");
         }
         for (kind, pid) in &run.pids {
@@ -351,7 +352,7 @@ exit 23"#;
                     alive(root),
                     "denied survivor disappeared before the deadline"
                 );
-                assert!(stderr.contains("cleanup deadline expired"), "{stderr}");
+                assert_eq!(stderr.matches(CLEANUP_TIMEOUT).count(), 1, "{stderr}");
                 assert_eq!(
                     stderr.contains(FALLBACK),
                     cfg!(target_os = "linux") && debug,
@@ -400,6 +401,11 @@ exit 23"#;
                 "{stderr}"
             );
             assert_eq!(alive(run.pids[1].1), fallback, "{stderr}");
+            assert_eq!(
+                stderr.matches(CLEANUP_TIMEOUT).count(),
+                usize::from(fallback),
+                "{stderr}"
+            );
             assert_eq!(stderr.contains(DENIED), !quiet && fallback, "{stderr}");
         }
     }

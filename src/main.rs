@@ -124,6 +124,16 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
                     task.complete(result.as_ref().ok().copied(), config.deadline)
                         .map_err(|error| (125, error.to_string()))?;
                 }
+                // Task completion must still see the failure, not a primary exit with code 125.
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+                if result
+                    .as_ref()
+                    .err()
+                    .and_then(reaper::CleanupTimeout::get)
+                    .is_some_and(|error| error.already_reported)
+                {
+                    return Ok(125);
+                }
                 result.map_err(|error| (125, error.to_string()))
             }
             #[cfg(not(any(
@@ -178,10 +188,9 @@ impl Diagnostic {
         }
     }
 
-    pub(crate) fn emit(self, message: impl FnOnce() -> String) {
-        if self.enabled(DEBUG.load(Ordering::Relaxed), QUIET.load(Ordering::Relaxed)) {
-            diagnostic(message());
-        }
+    pub(crate) fn emit(self, message: impl FnOnce() -> String) -> bool {
+        self.enabled(DEBUG.load(Ordering::Relaxed), QUIET.load(Ordering::Relaxed))
+            && diagnostic(message())
     }
 }
 
@@ -201,7 +210,7 @@ fn diagnostic_visibility_is_independent_of_quiet_and_debug_for_errors() {
     }
 }
 
-fn diagnostic(message: String) {
+fn diagnostic(message: String) -> bool {
     use std::{sync::mpsc, time::Duration};
     #[cfg(target_os = "linux")]
     {
@@ -221,8 +230,9 @@ fn diagnostic(message: String) {
                 .open("/proc/self/fd/2")
             {
                 let line = format!("procward: {message}\n");
-                let _ = pipe.write(line.as_bytes());
-                return;
+                return pipe
+                    .write(line.as_bytes())
+                    .is_ok_and(|written| written == line.len());
             }
         }
     }
@@ -236,18 +246,21 @@ fn diagnostic(message: String) {
             // A TOSTOP background job keeps a single standard SIGTTOU stop and the line
             // is dropped. No SIGTTOU masking, and no write_all/EINTR/EIO retry storm.
             #[cfg(unix)]
-            unsafe {
-                libc::write(2, line.as_ptr().cast(), line.len());
-            }
+            let written =
+                unsafe { libc::write(2, line.as_ptr().cast(), line.len()) == line.len() as isize };
             #[cfg(not(unix))]
-            {
+            let written = {
                 use std::io::Write;
-                let _ = std::io::stderr().write_all(line.as_bytes());
-            }
-            let _ = send.send(());
+                std::io::stderr().write_all(line.as_bytes()).is_ok()
+            };
+            let _ = send.send(written);
         })
         .is_ok()
     {
-        let _ = receive.recv_timeout(Duration::from_millis(50));
+        receive
+            .recv_timeout(Duration::from_millis(50))
+            .unwrap_or(false)
+    } else {
+        false
     }
 }

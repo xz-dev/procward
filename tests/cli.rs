@@ -1158,6 +1158,7 @@ fn anchor_failover_preserves_configured_policy_or_starts_one_only_before_publica
         let mut cmd = command();
         cmd.args([
             "run",
+            "--quiet",
             "--grace",
             "2s",
             "--fatal-grace",
@@ -1197,6 +1198,10 @@ fn anchor_failover_preserves_configured_policy_or_starts_one_only_before_publica
         pidfd_send_signal(&anchor, Signal::KILL).unwrap();
         let output = run.finish();
         assert_eq!(output.status.code(), Some(125), "{output:?}");
+        assert_eq!(
+            output.stderr,
+            b"procward: native anchor terminated by signal 9; returning status 125\n"
+        );
         assert!(absent(primary));
         assert!(
             original.elapsed() <= Duration::from_millis(2500),

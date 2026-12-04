@@ -366,6 +366,25 @@ fn reap_adopted(primary: Option<Pid>, inventory: &mut Inventory) -> io::Result<(
     Ok(())
 }
 
+#[derive(Debug)]
+pub(crate) struct CleanupTimeout {
+    pub already_reported: bool,
+}
+
+impl CleanupTimeout {
+    pub(crate) fn get(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+impl std::fmt::Display for CleanupTimeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("cleanup deadline expired: owned children remain")
+    }
+}
+
+impl std::error::Error for CleanupTimeout {}
+
 pub(crate) fn cleanup(
     inventory: &mut Inventory,
     primary: Option<Pid>,
@@ -379,9 +398,9 @@ pub(crate) fn cleanup(
     'cleanup: loop {
         let phase = policy.phase(crate::policy::now());
         if phase == Phase::Expired {
-            return Err(io::Error::other(
-                "cleanup deadline expired: owned children remain",
-            ));
+            return Err(io::Error::other(CleanupTimeout {
+                already_reported: false,
+            }));
         }
         inventory.refresh()?;
         let protected = before_advance(inventory)?;

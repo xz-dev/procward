@@ -167,9 +167,12 @@ group, remain visible unless the run uses `--quiet`. With both settings,
 procward attempts debug notices but not cleanup warnings.
 
 Fatal diagnostics and the command's stdout and stderr are unaffected, as are
-exit status, ownership, cleanup and task-control records. Callers that used
-`--quiet` just to avoid the Linux startup notice should remove it to retain
-cleanup warnings.
+exit status, ownership, cleanup and task-control records. If the native Unix
+anchor dies from a signal and takeover cleanup succeeds, procward still exits
+125 and attempts a fatal diagnostic naming the signal. On a cleanup timeout,
+the owner does not repeat the same diagnostic if the anchor confirmed it was
+written. Callers that used `--quiet` just to avoid the Linux startup notice
+should remove it to retain cleanup warnings.
 
 ## Per-task control, result and cleanup
 

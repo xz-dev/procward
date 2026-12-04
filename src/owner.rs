@@ -44,6 +44,8 @@ const NOTICE_RECORD_LEN: usize = if crate::terminal::SNAPSHOT_RECORD_LEN > RECOR
     RECORD_LEN
 };
 
+const CLEANUP_TIMEOUT_REPORTED: u8 = b'T';
+
 struct PolicyReader {
     bytes: [u8; NOTICE_RECORD_LEN],
     filled: usize,
@@ -54,6 +56,7 @@ struct PolicyReader {
     resumed: bool,
     result: Option<u8>,
     result_pending: bool,
+    timeout_reported: bool,
 }
 impl PolicyReader {
     fn new() -> Self {
@@ -67,6 +70,7 @@ impl PolicyReader {
             resumed: false,
             result: None,
             result_pending: false,
+            timeout_reported: false,
         }
     }
     fn refresh(&mut self, fd: &OwnedFd, config: Config) -> io::Result<()> {
@@ -101,6 +105,11 @@ impl PolicyReader {
                     }
                     Ok(_) if byte[0] == b'D' => {
                         self.terminal = None;
+                        continue;
+                    }
+                    Ok(_) if byte[0] == CLEANUP_TIMEOUT_REPORTED => {
+                        // A report only applies to the deadline already published on this pipe.
+                        self.timeout_reported = self.policy.is_some();
                         continue;
                     }
                     Ok(_) if byte[0] == b'X' => {
@@ -281,14 +290,29 @@ pub fn run(
             }
             observed.progress().inherit(policy.progress);
             let saved_terminal = policy.terminal;
+            let timeout_reported = policy.timeout_reported;
             let policy = policy
                 .policy
                 .unwrap_or_else(|| Policy::new(config, status.signal().is_some()));
             let result = finish_anchor(status, &mut observed, policy);
-            if status.signal().is_some()
-                && let Some(saved) = &saved_terminal
+            if let Some(signal) = status.signal() {
+                if let Some(saved) = &saved_terminal {
+                    crate::terminal::restore_saved(saved)?;
+                }
+                if result.is_ok() {
+                    crate::Diagnostic::Error.emit(|| {
+                        format!("native anchor terminated by signal {signal}; returning status 125")
+                    });
+                }
+            }
+            if timeout_reported
+                && result
+                    .as_ref()
+                    .is_err_and(|error| crate::reaper::CleanupTimeout::get(error).is_some())
             {
-                crate::terminal::restore_saved(saved)?;
+                return Err(io::Error::other(crate::reaper::CleanupTimeout {
+                    already_reported: true,
+                }));
             }
             return result;
         }
@@ -427,7 +451,17 @@ pub fn anchor(args: &[OsString]) -> io::Result<u8> {
     if !alive(&lease)? || process::getppid() != Some(parent) {
         return Err(io::Error::other("owner lost before payload launch"));
     }
-    crate::reaper::run_owned(command, rest, &lease, &publish, config, retain_descendants)
+    let result =
+        crate::reaper::run_owned(command, rest, &lease, &publish, config, retain_descendants);
+    if let Err(ref error) = result
+        && crate::reaper::CleanupTimeout::get(error).is_some()
+    {
+        if crate::Diagnostic::Error.emit(|| error.to_string()) {
+            let _ = rio::write(&publish, &[CLEANUP_TIMEOUT_REPORTED]);
+        }
+        return Ok(125);
+    }
+    result
 }
 
 pub fn publish(fd: &OwnedFd, policy: Policy) -> io::Result<()> {
@@ -513,6 +547,27 @@ pub(crate) mod tests {
             reader.policy.is_none(),
             "no publication means fallback must select its first policy"
         );
+    }
+
+    #[test]
+    fn timeout_report_only_applies_to_an_already_published_policy() {
+        let config = Config::default();
+        for report_after_policy in [false, true] {
+            let (read, write) = pipe().unwrap();
+            let report = || rio::write(&write, &[CLEANUP_TIMEOUT_REPORTED]).unwrap();
+            if !report_after_policy {
+                report();
+            }
+            publish(&write, Policy::new(config, false)).unwrap();
+            if report_after_policy {
+                report();
+            }
+            drop(write);
+            let mut reader = PolicyReader::new();
+            reader.refresh(&read, config).unwrap();
+            assert!(reader.policy.is_some());
+            assert_eq!(reader.timeout_reported, report_after_policy);
+        }
     }
 
     #[test]
