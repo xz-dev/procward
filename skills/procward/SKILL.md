@@ -12,11 +12,13 @@ Examples (inside a Git checkout):
 
 ```sh
 procward run -- git status --short
-procward run --quiet -- git rev-parse --show-toplevel
+procward run -- git rev-parse --show-toplevel
+PROCWARD_DEBUG=1 procward run -- git status --short
 procward run --grace 2s --fatal-grace 1s --cleanup-deadline 2500ms -- git diff --check
 ```
 
-- `--quiet` suppresses only the routine Linux cgroup-fallback startup notice. It does not hide command stderr or errors.
+- Routine procward notices are silent by default. Set `PROCWARD_DEBUG=1` to see them on stderr.
+- `--quiet` hides nonfatal cleanup warnings, not debug notices, command output or fatal errors. If you used it only to hide the Linux fallback notice, omit it to keep cleanup warnings.
 - `--grace`, `--fatal-grace`, and `--cleanup-deadline` govern cleanup, **not the command's runtime**. Defaults are `6s`, `3s`, and `7500ms`. Use integer `s` or `ms` and keep `0 < fatal-grace <= grace < cleanup-deadline`.
 - Use `procward --help` for the installed version's options. For controller-managed retention and cancellation, see [the task contract](https://github.com/xz-dev/procward/blob/main/docs/contract.md#per-task-control-result-and-cleanup).
 

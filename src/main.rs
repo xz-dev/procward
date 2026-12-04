@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
-use std::{env, ffi::OsString, process::ExitCode};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
+};
 #[cfg(target_os = "linux")]
 mod cgroup;
 mod config;
@@ -34,9 +39,13 @@ mod windows_wait;
 const USAGE: &str = concat!(
     "procward ",
     env!("CARGO_PKG_VERSION"),
-    "\n\nUsage: procward run [options] -- <command> [args...]\n       procward --help\n       procward --version\n\nOptions: --grace <dur> --fatal-grace <dur> --cleanup-deadline <dur>\nDurations: integer ms or s suffix (for example 750ms, 6s).\n\nUnix terminal jobs use a private PTY; redirected streams retain their destinations.\nTask control: --control-fd <fd> (Unix/native or Windows/CRT descriptor), --control-handle <handle> (Windows raw HANDLE).\n--quiet suppresses only the routine Linux cgroup-fallback startup notice; errors remain visible.\n--retain-descendants keeps task descendants alive after the primary exits (requires task control)."
+    "\n\nUsage: procward run [options] -- <command> [args...]\n       procward --help\n       procward --version\n\nOptions: --grace <dur> --fatal-grace <dur> --cleanup-deadline <dur>\nDurations: integer ms or s suffix (for example 750ms, 6s).\n\nUnix terminal jobs use a private PTY; redirected streams retain their destinations.\nTask control: --control-fd <fd> (Unix/native or Windows/CRT descriptor), --control-handle <handle> (Windows raw HANDLE).\nPROCWARD_DEBUG=1 shows routine notices on stderr.\n--quiet suppresses nonfatal cleanup warnings, not debug notices, command output or fatal errors.\n--retain-descendants keeps task descendants alive after the primary exits (requires task control)."
 );
 fn main() -> ExitCode {
+    DEBUG.store(
+        env::var_os("PROCWARD_DEBUG").as_deref() == Some(OsStr::new("1")),
+        Ordering::Relaxed,
+    );
     match cli(env::args_os().skip(1).collect()) {
         Ok(code) => {
             #[cfg(windows)]
@@ -45,7 +54,7 @@ fn main() -> ExitCode {
             ExitCode::from(code as u8)
         }
         Err((code, message)) => {
-            diagnostic(message);
+            Diagnostic::Error.emit(|| message);
             std::process::exit(i32::from(code));
         }
     }
@@ -90,6 +99,7 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
             if command.is_empty() {
                 return Err((125, "command must not be empty".into()));
             }
+            set_quiet(quiet);
             contract::discard_inherited();
             let mut task = control
                 .map(task::Task::open)
@@ -106,10 +116,7 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
             )
             .map(u32::from);
             #[cfg(windows)]
-            let result = {
-                let _ = quiet;
-                windows::run(command, rest, config, retain_descendants, task.as_mut())
-            };
+            let result = windows::run(command, rest, config, retain_descendants, task.as_mut());
             #[cfg(any(
                 target_os = "linux",
                 target_os = "freebsd",
@@ -141,7 +148,54 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
     }
 }
 
-pub(crate) fn diagnostic(message: String) {
+static DEBUG: AtomicBool = AtomicBool::new(false);
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_quiet(quiet: bool) {
+    QUIET.store(quiet, Ordering::Relaxed);
+}
+
+pub(crate) enum Diagnostic {
+    Notice,
+    #[cfg(any(unix, test))]
+    Warning,
+    Error,
+}
+
+impl Diagnostic {
+    fn enabled(self, debug: bool, _quiet: bool) -> bool {
+        match self {
+            Self::Notice => debug,
+            #[cfg(any(unix, test))]
+            Self::Warning => !_quiet,
+            Self::Error => true,
+        }
+    }
+
+    pub(crate) fn emit(self, message: impl FnOnce() -> String) {
+        if self.enabled(DEBUG.load(Ordering::Relaxed), QUIET.load(Ordering::Relaxed)) {
+            diagnostic(message());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_visibility_is_independent_of_quiet_and_debug_for_errors() {
+    use Diagnostic::{Error, Notice, Warning};
+    for (debug, quiet, notice, warning) in [
+        (false, false, false, true),
+        (false, true, false, false),
+        (true, false, true, true),
+        (true, true, true, false),
+    ] {
+        assert_eq!(Notice.enabled(debug, quiet), notice);
+        assert_eq!(Warning.enabled(debug, quiet), warning);
+        assert!(Error.enabled(debug, quiet));
+    }
+}
+
+fn diagnostic(message: String) {
     use std::{sync::mpsc, time::Duration};
     #[cfg(target_os = "linux")]
     {

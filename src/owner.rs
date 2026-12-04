@@ -160,8 +160,6 @@ pub fn run(
     quiet: bool,
     mut task: Option<&mut crate::task::Task>,
 ) -> io::Result<u8> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = quiet;
     crate::reaper::acquire()?;
     let interactive = task.is_none() && crate::terminal::interactive()?;
     let mut signals = Signals::new([
@@ -183,13 +181,9 @@ pub fn run(
     let scope = match crate::cgroup::Scope::create() {
         Ok(scope) => Some(scope),
         Err(reason) => {
-            // Quiet invocations and retained tasks preserve command stderr;
-            // errors still use the normal diagnostic path.
-            if !retain_descendants && !quiet {
-                crate::diagnostic(format!(
-                    "Linux cgroup v2 workload group unavailable ({reason}); cleanup falls back to subreaper and pidfd termination"
-                ));
-            }
+            crate::Diagnostic::Notice.emit(|| format!(
+                "Linux cgroup v2 workload group unavailable ({reason}); cleanup falls back to subreaper and pidfd termination"
+            ));
             None
         }
     };
@@ -207,6 +201,7 @@ pub fn run(
         .arg(config.grace.as_millis().to_string())
         .arg(config.fatal_grace.as_millis().to_string())
         .arg(config.deadline.as_millis().to_string())
+        .arg(if quiet { "1" } else { "0" })
         .arg(command)
         .args(args);
     if !interactive {
@@ -325,7 +320,7 @@ pub(crate) fn finish_anchor(
 ) -> io::Result<u8> {
     #[cfg(target_os = "macos")]
     if status.signal().is_some() {
-        crate::diagnostic("macOS best-effort observer lost; pre-observation descendants may escape after reparenting".into());
+        crate::Diagnostic::Notice.emit(|| "macOS best-effort observer lost; pre-observation descendants may escape after reparenting".into());
     }
     crate::reaper::cleanup(observed, None, &mut None, policy, |_| Ok(None))?;
     Ok(status.code().unwrap_or(125) as u8)
@@ -385,6 +380,7 @@ pub fn anchor(args: &[OsString]) -> io::Result<u8> {
         grace,
         fatal,
         deadline,
+        quiet,
         command,
         rest @ ..,
     ] = args
@@ -406,6 +402,11 @@ pub fn anchor(args: &[OsString]) -> io::Result<u8> {
     };
     let config = Config::from_millis(millis(grace)?, millis(fatal)?, millis(deadline)?)
         .map_err(io::Error::other)?;
+    match quiet.to_str() {
+        Some("0") => crate::set_quiet(false),
+        Some("1") => crate::set_quiet(true),
+        _ => return Err(io::Error::other("invalid private diagnostic option")),
+    }
     let retain_descendants =
         std::env::var_os("PROCWARD_PRIVATE_RETAIN_DESCENDANTS").as_deref() == Some(OsStr::new("1"));
     if lease.to_str().and_then(|text| text.parse::<i32>().ok())
@@ -613,7 +614,7 @@ pub(crate) mod tests {
             .arg(std::process::id().to_string())
             .arg(lease_raw.to_string())
             .arg(publish_raw.to_string())
-            .args(["2000", "1000", "2500"])
+            .args(["2000", "1000", "2500", "0"])
             .arg(target.join("examples/fixture"))
             .arg("tree")
             .arg(&directory)

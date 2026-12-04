@@ -160,12 +160,16 @@ pi's later adapter, implement the same documented boundary independently.
 
 ## Quiet startup
 
-`procward run --quiet -- <command>` suppresses only the routine Linux notice
-that cgroup creation was unavailable and cleanup uses the subreaper/pidfd
-fallback. It does not suppress command stderr, startup errors or cleanup failure
-diagnostics, and does not change lifetime, ownership or cleanup policy. Without
-`--quiet`, the normal fallback notice remains unchanged. Retained task mode
-already omits this notice, with or without `--quiet`.
+Routine procward notices are silent by default, including in retained task
+mode. Set `PROCWARD_DEBUG=1` to see them on stderr; other values do not enable
+notices. Cleanup warnings, such as a denied signal or a leftover workload
+group, remain visible unless the run uses `--quiet`. With both settings,
+procward attempts debug notices but not cleanup warnings.
+
+Fatal diagnostics and the command's stdout and stderr are unaffected, as are
+exit status, ownership, cleanup and task-control records. Callers that used
+`--quiet` just to avoid the Linux startup notice should remove it to retain
+cleanup warnings.
 
 ## Per-task control, result and cleanup
 
@@ -245,8 +249,7 @@ A caller must use X and its existing stdio-drain rules to decide when the comman
 returns; waiting for the helper's exit would incorrectly wait for background
 work. The option does not daemonize, detach, redirect streams, or change argv,
 environment, cwd, command status or the caller's timeout/cancellation policy.
-The routine Linux cgroup-fallback startup notice is suppressed in this new mode
-so it does not contaminate command stderr; fatal diagnostics are unchanged.
+Retained tasks use the same [diagnostic settings](#quiet-startup) as other runs.
 Darwin remains best-effort, not kernel containment. For non-PTY execution,
 procward also discovers members of the primary's original task process group
 after the primary exits, so ordinary same-group background work does not require

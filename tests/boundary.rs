@@ -100,6 +100,14 @@ exit 23"#;
     }
     impl Boundary {
         fn start(tag: &str, options: &[&str], script: &str) -> Option<Self> {
+            Self::start_with_debug(tag, options, script, cfg!(target_os = "linux"))
+        }
+        fn start_with_debug(
+            tag: &str,
+            options: &[&str],
+            script: &str,
+            debug: bool,
+        ) -> Option<Self> {
             let dir = std::env::temp_dir()
                 .join(format!("procward-boundary-{}-{tag}", std::process::id()));
             fs::create_dir(&dir).unwrap();
@@ -137,7 +145,11 @@ exit 23"#;
                     process::getuid().as_raw(),
                 )
             };
-            let mut command = Command::new(procward);
+            let mut command = Command::new(&procward);
+            command.env_remove("PROCWARD_DEBUG");
+            if debug {
+                command.env("PROCWARD_DEBUG", "1");
+            }
             command
                 .arg("run")
                 .args(options)
@@ -145,6 +157,7 @@ exit 23"#;
                 .arg(&helper)
                 .arg(&dir)
                 .arg(plain)
+                .arg(&procward)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(fs::File::create(dir.join("stderr.log")).unwrap());
@@ -292,6 +305,134 @@ exit 23"#;
         }
     }
 
+    #[test]
+    fn quiet_does_not_confirm_cleanup_of_a_denied_survivor() {
+        for (tag, debug) in [("quiet-default", false), ("quiet-debug", true)] {
+            let options = [
+                "--quiet",
+                "--grace",
+                "300ms",
+                "--fatal-grace",
+                "150ms",
+                "--cleanup-deadline",
+                "1500ms",
+            ];
+            let Some(mut run) = Boundary::start_with_debug(tag, &options, SCRIPT, debug) else {
+                return;
+            };
+            if !run.ready(kinds()) {
+                return;
+            }
+            fs::write(run.dir.join("go"), b"go").unwrap();
+            poll(
+                Duration::from_secs(8),
+                "quiet cleanup deadline failure",
+                || run.child.try_wait().unwrap().is_some(),
+            );
+            let stderr = run.stderr();
+            assert!(!stderr.contains(DENIED), "{stderr}");
+            let root = run.pids[1].1;
+            let result = run.child.wait().unwrap().code();
+            if cfg!(target_os = "linux") && result == Some(23) {
+                assert!(!alive(root), "cgroup.kill left the root helper alive");
+                assert!(!stderr.contains(FALLBACK), "{stderr}");
+            } else {
+                assert_eq!(result, Some(125), "{stderr}");
+                assert!(
+                    alive(root),
+                    "denied survivor disappeared before the deadline"
+                );
+                assert!(stderr.contains("cleanup deadline expired"), "{stderr}");
+                assert_eq!(
+                    stderr.contains(FALLBACK),
+                    cfg!(target_os = "linux") && debug,
+                    "{stderr}"
+                );
+            }
+            assert!(
+                run.pids
+                    .iter()
+                    .all(|(kind, pid)| *kind == "root" || !alive(*pid))
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn anchor_inherits_quiet_after_owner_loss() {
+        for (tag, options, quiet) in [
+            ("anchor-default", &[][..], false),
+            ("anchor-quiet", &["--quiet"][..], true),
+        ] {
+            let Some(mut run) = Boundary::start(tag, options, SCRIPT) else {
+                return;
+            };
+            if !run.ready(kinds()) {
+                return;
+            }
+            let owner = run.child.id();
+            let anchor: i32 = fs::read_to_string(format!("/proc/{owner}/task/{owner}/children"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let fallback = run.stderr().contains(FALLBACK);
+            assert!(!run.stderr().contains(DENIED));
+            run.child.kill().unwrap();
+            assert!(!run.child.wait().unwrap().success());
+            poll(Duration::from_secs(8), "surviving anchor cleanup", || {
+                !alive(anchor)
+            });
+            let stderr = run.stderr();
+            assert!(
+                run.pids
+                    .iter()
+                    .all(|(kind, pid)| *kind == "root" || !alive(*pid)),
+                "{stderr}"
+            );
+            assert_eq!(alive(run.pids[1].1), fallback, "{stderr}");
+            assert_eq!(stderr.contains(DENIED), !quiet && fallback, "{stderr}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nested_run_does_not_inherit_quiet() {
+        let script = format!(
+            r#"exec "$4" run --grace 300ms --fatal-grace 150ms --cleanup-deadline 1500ms -- /bin/sh -c '{SCRIPT}' sh "$1" "$2" "$3""#
+        );
+        let Some(mut run) = Boundary::start("nested-quiet", &["--quiet"], &script) else {
+            return;
+        };
+        if !run.ready(kinds()) {
+            return;
+        }
+        fs::write(run.dir.join("go"), b"go").unwrap();
+        poll(Duration::from_secs(8), "inner denial report", || {
+            run.stderr().contains(DENIED)
+        });
+        poll(
+            Duration::from_secs(6),
+            "inner signalable descendants removed",
+            || {
+                run.pids
+                    .iter()
+                    .all(|(kind, pid)| *kind == "root" || !alive(*pid))
+            },
+        );
+        fs::write(run.dir.join("release"), b"go").unwrap();
+        poll(Duration::from_secs(8), "nested owner completion", || {
+            run.child.try_wait().unwrap().is_some()
+        });
+        assert_eq!(
+            run.child.wait().unwrap().code(),
+            Some(23),
+            "{}",
+            run.stderr()
+        );
+        assert!(!alive(run.pids[1].1));
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn orphan_that_execs_setuid_after_adoption_is_still_cleaned() {
@@ -383,7 +524,7 @@ exit 23"#;
 
     #[test]
     fn descendant_across_access_boundary_keeps_status_and_reports_denial() {
-        let Some(mut run) = Boundary::start("status", &[], SCRIPT) else {
+        let Some(mut run) = Boundary::start_with_debug("status", &[], SCRIPT, false) else {
             return;
         };
         if !run.ready(kinds()) {
@@ -398,6 +539,8 @@ exit 23"#;
             "procward stopped cleanup instead of reporting the denied descendant: {}",
             run.stderr()
         );
+        assert!(run.stderr().contains(DENIED), "{}", run.stderr());
+        assert!(!run.stderr().contains(FALLBACK), "{}", run.stderr());
         let allowed: Vec<i32> = run
             .pids
             .iter()

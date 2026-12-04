@@ -133,7 +133,7 @@ impl Inventory {
                     // Real/saved UIDs no longer match ours (e.g. after sudo): not signalable, still owned.
                     Err(Errno::PERM) => {
                         if !std::mem::replace(&mut target.denied, true) {
-                            crate::diagnostic(format!(
+                            crate::Diagnostic::Warning.emit(|| format!(
                                 "Linux denied signals to privileged descendant {pid}; it remains a known survivor"
                             ));
                         }
@@ -321,7 +321,7 @@ impl Inventory {
 
     fn report_denied(&mut self, pid: Pid, birth: u64) {
         if self.5.insert((pid, birth)) {
-            crate::diagnostic(format!(
+            crate::Diagnostic::Warning.emit(|| format!(
                 "Linux denied signals to privileged descendant {pid}; it remains a known survivor"
             ));
         }
@@ -527,7 +527,7 @@ fn open_identity(pid: Pid) -> io::Result<Option<OwnedFd>> {
             static REPORTED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                crate::diagnostic("pidfd unavailable; nondirect freezing unsupported, direct-child reaper cleanup remains active".into());
+                crate::Diagnostic::Notice.emit(|| "pidfd unavailable; nondirect freezing unsupported, direct-child reaper cleanup remains active".into());
             }
             return Ok(None);
         }

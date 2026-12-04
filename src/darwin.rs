@@ -438,7 +438,7 @@ impl Inventory {
                     // Real/saved UIDs no longer match ours (e.g. after sudo): not signalable, still owned.
                     Err(error) if error.raw_os_error() == Some(Errno::PERM.raw_os_error()) => {
                         if !std::mem::replace(&mut target.denied, true) {
-                            crate::diagnostic(format!(
+                            crate::Diagnostic::Warning.emit(|| format!(
                                 "macOS denied signals to privileged descendant {pid}; it remains a known survivor"
                             ));
                         }

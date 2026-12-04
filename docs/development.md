@@ -102,11 +102,12 @@ checks stable-handle safety; it does not force numeric PID reuse in the kernel.
 
 Linux cleanup has two backends (see
 [platforms.md](platforms.md#linux-workload-group-and-fallback)). Hosts without a
-writable own cgroup run the fallback, and exact-stderr tests accept only its one
-startup diagnostic. `tests/boundary.rs` adds a fully root guardian whose
+writable own cgroup run the fallback. Default stderr comparisons use exact
+payload bytes; tests that need a fallback notice explicitly enable
+`PROCWARD_DEBUG=1`. `tests/boundary.rs` adds a fully root guardian whose
 signalable child must die at KILL while the guardian lives; this simulates a
-live ancestor that blocks adoption, not a D-state task. Boundary expectations
-select the backend from that diagnostic: a real `cgroup.kill` also ends root
+live ancestor that blocks adoption, not a D-state task. Backend-sensitive
+boundary tests opt into the notice: a real `cgroup.kill` also ends root
 members. `tests/cgroup.rs` is the real delegated-cgroup gate:
 
 ```sh
@@ -121,8 +122,9 @@ of that backend. The forced-fallback pass records these cgroup-only tests as
 not applicable, separately from passes. Do not run the old environment-variable
 command directly on the host; it does not put other tests inside a VM.
 
-Small Linux regressions cover the review repairs. A background job on a TOSTOP
-terminal must not leak the denied fallback diagnostic or cause a SIGTTOU storm
+Small Linux regressions cover the review repairs. The `TOSTOP` fixture enables
+debug and checks that the redirected control receives the fallback notice, but
+a background terminal receives no denied diagnostic bytes or SIGTTOU storm
 (`tests/terminal.rs`). A live TERM-ignoring root with 48 TERM-ignoring children
 under `RLIMIT_NOFILE` 32 must still be killed within the original deadline
 (`tests/cli.rs`). After owner SIGKILL the surviving anchor must remove the empty

@@ -179,10 +179,12 @@ impl Drop for Scope {
             }
         });
         if let Err(error) = removed {
-            crate::diagnostic(format!(
-                "Linux workload group {} was left in place: {error}",
-                self.path.display()
-            ));
+            crate::Diagnostic::Warning.emit(|| {
+                format!(
+                    "Linux workload group {} was left in place: {error}",
+                    self.path.display()
+                )
+            });
         }
     }
 }

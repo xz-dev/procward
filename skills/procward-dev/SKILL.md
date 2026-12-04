@@ -19,6 +19,8 @@ For task control, create a private duplex Unix-domain stream socket or Windows b
 
 Read the bounded records in order: `S` means control was accepted, not that the application is ready; `X` is the primary result; `C` reports cleanup with a scope. Require valid `S`, `X`, `C` with the expected scope, **then EOF**. Report `unconfirmed` on an error, missing or malformed record, or an endpoint that fails to close within the bound. Keep the process result and the cleanup outcome separate. On macOS the scope is `best-effort`, not containment. Add `--retain-descendants` only if the controller deliberately owns work after primary exit; it is not daemonization.
 
+Procward's stderr is not cleanup evidence. Leave `--quiet` off if the integration needs cleanup warnings; routine notices already require `PROCWARD_DEBUG=1`. Neither setting changes the control records.
+
 **Example: [xz-dev/pi](https://github.com/xz-dev/pi/blob/a03214650acae33b7fc3860989d7ad27cb43358f/docs/process-ownership.md#how-it-works).** Pi uses a session owner for the CLI and task owners for shell commands and MCP stdio servers. It consumes the one-shot session handoff before launching tools, and uses private task channels to confirm cleanup independently of command results. A simple wrapper need not reproduce Pi's nesting or bundling. Test your adapter separately for owner loss, cancellation, and incomplete cleanup evidence; those tests do not replace procward's native fixtures.
 
 ## Develop and test procward

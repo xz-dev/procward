@@ -5,7 +5,7 @@ Final documentation/release setup remains pending.
 
 | Backend | Authority and completion | Limits |
 | --- | --- | --- |
-| Linux | Preferred: an owned cgroup v2 workload group, joined before the payload can fork; KILL phase writes `cgroup.kill`; wait until ECHILD and an unpopulated group. Fallback (one attempted startup diagnostic): subreaper ancestry, birth-checked pidfds or unreaped direct-child authority, KILL through a streaming nondirect pidfd walk; wait until ECHILD | Group needs existing delegation of the owner's own cgroup; no host changes. Missing pidfds visibly limit nondirect freezing and recursive KILL, not direct-child reaper cleanup; in the fallback, descendants the OS forbids this user to signal stay known survivors. SIGKILL cannot end a task in an uninterruptible kernel wait; it then fails at the deadline |
+| Linux | Preferred: an owned cgroup v2 workload group, joined before the payload can fork; KILL phase writes `cgroup.kill`; wait until ECHILD and an unpopulated group. Fallback (debug-only startup notice): subreaper ancestry, birth-checked pidfds or unreaped direct-child authority, KILL through a streaming nondirect pidfd walk; wait until ECHILD | Group needs existing delegation of the owner's own cgroup; no host changes. Missing pidfds limit nondirect freezing and recursive KILL, not direct-child reaper cleanup; in the fallback, descendants the OS forbids this user to signal stay known survivors. SIGKILL cannot end a task in an uninterruptible kernel wait; it then fails at the deadline |
 | FreeBSD | Acquired procctl reaper domain, fresh status/pids, nested-reaper subtree KILL and child waits | Required targeted wake/query/signal errors fail startup or cleanup, except signal EPERM: such descendants stay known survivors; no sysctl/module changes |
 | Windows | process-wrap Tokio JobObject + KillOnDrop, assignment while suspended, explicit Job completion after primary exit | No inherited/leaked private Job handle; Unix job control is not advertised; Job termination does not depend on descendant process DACLs |
 | macOS | Independent observer, retained PID/birth/effective/real/saved-UID observations; completed sweep with no known survivors | Best-effort, not kernel containment; reparenting before outer observation (including early observer loss), fast setsid, final-scan forks and final identity-check/use races can escape; descendants the OS forbids this user to signal stay known survivors |
@@ -47,11 +47,11 @@ that. The KILL phase does no pidfd walk while the group is in use, because
 `cgroup.kill` already reaches every member.
 
 If any step fails (no writable own group, no `cgroup.kill`, migration denied),
-the owner attempts to write exactly one line:
-`procward: Linux cgroup v2 workload group unavailable (<reason>); cleanup falls
-back to subreaper and pidfd termination`. This is the only output difference;
-payload stdout/stderr bytes are unchanged. No line is printed when the group
-is in use. Every procward diagnostic is one `write(2)` attempt to stderr, with
+the owner uses the fallback. With `PROCWARD_DEBUG=1` it attempts one startup
+notice on stderr naming the reason and the fallback backend. The notice is
+silent by default and is not sent when the group is in use. See the
+[diagnostic settings](contract.md#quiet-startup) for `--quiet` and retained runs.
+On Unix, each eligible diagnostic is one write attempt to stderr, with
 no retry on EINTR or EIO and no TTIN/TTOU masking. When the kernel denies it,
 for example a background job on a TOSTOP terminal, the line is dropped and the
 job receives the kernel's normal SIGTTOU. On Linux the owner and anchor catch
