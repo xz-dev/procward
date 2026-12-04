@@ -960,6 +960,114 @@ fn denied_parent_death_wake_refuses_payload_before_side_effects() {
 }
 
 #[test]
+fn failed_cgroup_creation_rollback_warns_unless_quiet() {
+    let Some(parent) = std::env::var_os("PROCWARD_TEST_CGROUP_PARENT") else {
+        println!("CGROUP-NOT-RUN: this test needs a writable cgroup parent");
+        return;
+    };
+    let parent = PathBuf::from(parent);
+    let insn = seccomp_instruction;
+    // Allow opening the absolute parent path, but deny the relative open of the new group
+    // and removal attempts by procward. The unsandboxed fixture removes the empty group.
+    let filter = [
+        insn(
+            libc::BPF_LD | libc::BPF_W | libc::BPF_ABS,
+            0,
+            0,
+            std::mem::offset_of!(libc::seccomp_data, nr) as u32,
+        ),
+        insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            3,
+            0,
+            libc::SYS_unlinkat as u32,
+        ),
+        insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            0,
+            3,
+            libc::SYS_openat as u32,
+        ),
+        insn(
+            libc::BPF_LD | libc::BPF_W | libc::BPF_ABS,
+            0,
+            0,
+            std::mem::offset_of!(libc::seccomp_data, args) as u32,
+        ),
+        insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            1,
+            0,
+            libc::AT_FDCWD as u32,
+        ),
+        insn(
+            libc::BPF_RET | libc::BPF_K,
+            0,
+            0,
+            libc::SECCOMP_RET_ERRNO | libc::EACCES as u32,
+        ),
+        insn(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ALLOW),
+    ];
+    for quiet in [false, true] {
+        let mut cmd = command();
+        cmd.arg("run");
+        if quiet {
+            cmd.arg("--quiet");
+        }
+        cmd.args(["--", "/bin/sh", "-c", "exit 23"]);
+        restrict_child(&mut cmd, filter);
+        let mut run = match Run::try_start(cmd) {
+            Ok(run) => run,
+            Err(error)
+                if error.raw_os_error() == Some(libc::ENOSYS)
+                    && emulator_unsupported(
+                        "failed_cgroup_creation_rollback_warns_unless_quiet",
+                        "seccomp installation returned ENOSYS under qemu-user",
+                    ) =>
+            {
+                return;
+            }
+            Err(error) => panic!("cgroup rollback denial probe failed unexpectedly: {error}"),
+        };
+        let prefix = format!("procward-{}-", run.child.as_ref().unwrap().id());
+        let output = run.finish();
+        let groups: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .as_encoded_bytes()
+                    .starts_with(prefix.as_bytes())
+            })
+            .map(|entry| entry.path())
+            .collect();
+        for group in &groups {
+            fs::remove_dir(group).unwrap();
+        }
+        assert_eq!(
+            groups.len(),
+            1,
+            "fault injection did not leave one workload group: {output:?}"
+        );
+        assert_eq!(output.status.code(), Some(23), "{output:?}");
+        if quiet {
+            assert!(output.stderr.is_empty(), "{output:?}");
+        } else {
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "procward: Linux workload group {} was left in place: {}\n",
+                    groups[0].display(),
+                    io::Error::from_raw_os_error(libc::EACCES)
+                )
+                .as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
 fn unavailable_pidfds_report_once_only_in_debug() {
     let instruction = seccomp_instruction;
     let filter = [

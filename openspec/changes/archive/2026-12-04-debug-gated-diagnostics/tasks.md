@@ -18,6 +18,8 @@
 
 Native evidence for `7b6cda5`: [CI run 47294223356](https://github.com/xz-dev/procward/actions/runs/47294223356) exercised `darwin_best_effort_tree_owner_loss_and_observer_loss` on Intel and Arm64 macOS, the signal-boundary, stopped-worker lifecycle and terminal resume fixtures on FreeBSD x64, and `descendant_denying_controller_access_keeps_status_and_job_cleanup` on Windows Arm64 (checkout and unpacked crate). The intentionally demonstrated Darwin pre-observation escape is not counted as product cleanup.
 
+Linux rollback follow-up: the VM fault fixture reproduced a created workload group left behind with no warning when both opening and removing it were denied. The fix uses the existing cleanup-warning policy; the fixture checks one default warning, quiet output with `--quiet`, and an unchanged primary exit. The Linux VM matrix passed 177 cases (5 not applicable), and the separate hazard case passed. Both agent skills were reviewed; their diagnostic guidance already covers the fix.
+
 ## 4. Document the compatibility change
 
 - [x] 4.1 Update `--help`, `README.md`, `docs/contract.md`, `docs/platforms.md` and affected test guidance in `docs/development.md`. Document exact `PROCWARD_DEBUG=1`, `--quiet` plus debug, retained tasks, and when existing callers should remove `--quiet`; compare the examples with CLI test results.
