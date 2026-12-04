@@ -37,13 +37,13 @@ def verify_symbols(cdb, executable):
 def build(tree, target, mode):
     env = os.environ.copy()
     env["CARGO_TARGET_DIR"] = str(tree / f"probe-{mode}")
-    if mode != "baseline":
-        env["CARGO_INCREMENTAL"] = "0"
-        flags = [
-            f"--remap-path-prefix={tree}=C:/procward-src",
-            "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
-        ]
-        env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    env["CARGO_INCREMENTAL"] = "0"
+    env["CARGO_PROFILE_DEV_LTO"] = "thin"
+    flags = [
+        f"--remap-path-prefix={tree}=C:/procward-src",
+        "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
+    ]
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     prefix = ["cargo", "build", "--locked", "--target", target, "--bin", "procward"]
     for profile in ("dist", "dev"):
         subprocess.run([*prefix, "--profile", profile], cwd=tree, env=env, check=True)
@@ -95,27 +95,17 @@ def main():
     cdb = native_debugger({"x86_64": "x64", "aarch64": "arm64"}[args.target.split("-")[0]])
     print(f"Native CDB: {cdb or 'not available'}", flush=True)
     proven = []
-    for mode in ("baseline", "msvc"):
-        print(f"=== {mode} ===", flush=True)
-        try:
-            first, second = [build(t, args.target, mode) for t in trees]
-            payloads = [[f.read_bytes() for f in files] for files in (first, second)]
-            equal = compare(*payloads)
-            if mode == "msvc" and not equal:
-                for index, tree in enumerate(trees):
-                    token = tree.name.encode()
-                    pdb = payloads[index][-1]
-                    print(f"PDB references to {tree.name!r}: ASCII={pdb.count(token)} UTF16={pdb.count(tree.name.encode('utf-16le'))}", flush=True)
-            if cdb:
-                for files in (first, second):
-                    verify_symbols(cdb, files[1])
-                if equal and mode != "baseline":
-                    proven.append(mode)
-        except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-            print(f"{mode}: {exc}\n{getattr(exc, 'stdout', '') or ''}", flush=True)
-    print("=== msvc-fixed-root ===", flush=True)
+    first, second = [build(t, args.target, "msvc-thin-lto") for t in trees]
+    print("=== msvc-thin-lto different checkout paths ===", flush=True)
+    equal = compare(*[[f.read_bytes() for f in files] for files in (first, second)])
+    if cdb:
+        for files in (first, second):
+            verify_symbols(cdb, files[1])
+        if equal:
+            proven.append("msvc-thin-lto different checkout paths")
+    print("=== msvc-thin-lto fixed physical path ===", flush=True)
     if build_at_fixed_root(trees, args.target, cdb):
-        proven.append("msvc-fixed-root")
+        proven.append("msvc-thin-lto fixed physical path")
     if not proven:
         sys.exit("No candidate proved byte-identical dist/debug PE and PDB with native symbol resolution")
     print(f"Verified native candidate(s): {', '.join(proven)}", flush=True)
