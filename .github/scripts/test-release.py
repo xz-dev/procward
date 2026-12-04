@@ -3,10 +3,14 @@
 import importlib.util
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 
 def load(name):
@@ -18,6 +22,26 @@ def load(name):
 
 release = load("release-assets")
 dist = load("build-dist")
+
+
+def build_fixture_set(root):
+    root.mkdir(exist_ok=True)
+    for target in release.TARGETS:
+        output = root / target
+        output.mkdir()
+        binary = root / ("procward.exe" if "windows" in target else "procward")
+        binary.write_bytes(b"newly-authored test binary\n")
+        dist.package(binary, target, False, output)
+        binary.write_bytes(b"debug fixture with symbols\n")
+        if "windows" in target:
+            binary.with_suffix(".pdb").write_bytes(b"test PDB" * 256)
+        elif "darwin" in target:
+            dwarf = binary.with_name(binary.name + ".dSYM") / "Contents/Resources/DWARF" / binary.name
+            dwarf.parent.mkdir(parents=True, exist_ok=True)
+            dwarf.write_bytes(b"test DWARF" * 256)
+        dist.package(binary, target, True, output)
+        binary.unlink()
+    release.manifest(root, write=True)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -62,25 +86,7 @@ class ReleaseTests(unittest.TestCase):
     def test_all_targets_and_frozen_embedded_bytes_required(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for target in release.TARGETS:
-                output = root / target
-                output.mkdir()
-                extension = ".exe" if "windows" in target else ""
-                binary = root / ("fixture" + extension)
-                binary.write_bytes(b"newly-authored test binary\n")
-                # Real packaging function uses the final public binary name.
-                binary = binary.rename(root / ("procward" + extension))
-                dist.package(binary, target, False, output)
-                binary.write_bytes(b"debug fixture with symbols\n")
-                if "windows" in target:
-                    binary.with_suffix(".pdb").write_bytes(b"test PDB" * 256)
-                elif "darwin" in target:
-                    dwarf = binary.with_name(binary.name + ".dSYM") / "Contents/Resources/DWARF" / binary.name
-                    dwarf.parent.mkdir(parents=True, exist_ok=True)
-                    dwarf.write_bytes(b"test DWARF" * 256)
-                dist.package(binary, target, True, output)
-                binary.unlink()
-            release.manifest(root, write=True)
+            build_fixture_set(root)
             release.manifest(root)
             archive = root / release.TARGETS[0] / f"procward-{release.TARGETS[0]}.zip"
             original = archive.read_bytes()
@@ -95,6 +101,77 @@ class ReleaseTests(unittest.TestCase):
             binary.write_bytes(b"changed extracted binary")
             with self.assertRaisesRegex(ValueError, "binary differs"):
                 release.manifest(root)
+
+    def test_packaging_is_independent_of_path_and_mtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            targets = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "aarch64-pc-windows-msvc")
+            for target in targets:
+                with self.subTest(target=target):
+                    archives = []
+                    for index, mtime in enumerate((1_600_000_000, 1_700_000_000)):
+                        source = root / target / f"build-{index}"
+                        output = source / "output"
+                        output.mkdir(parents=True)
+                        binary = source / ("procward.exe" if "windows" in target else "procward")
+                        inputs = {binary: b"fixture"}
+                        if "windows" in target:
+                            inputs[binary.with_suffix(".pdb")] = b"PDB"
+                        elif "darwin" in target:
+                            symbols = source / "procward.dSYM" / "Contents"
+                            inputs[symbols / "Resources" / "DWARF" / "procward"] = b"DWARF"
+                            inputs[symbols / "Info.plist"] = b"plist"
+                        for path, data in inputs.items():
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(data)
+                            path.chmod(0o700 if index else 0o640)
+                            os.utime(path, (mtime, mtime))
+                        dist.package(binary, target, True, output)
+                        archives.append(output / f"procward-{target}-debug.zip")
+                    self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
+                    with zipfile.ZipFile(archives[0]) as bundle:
+                        names = {binary.name, "LICENSE", "README.md", "third-party-licenses.md"}
+                        names.update(p.relative_to(source).as_posix() for p in inputs if p != binary)
+                        self.assertEqual(bundle.namelist(), sorted(names))
+                        for info in bundle.infolist():
+                            mode = 0o755 if info.filename == binary.name else 0o644
+                            self.assertEqual(info.external_attr >> 16, stat.S_IFREG | mode)
+                            self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
+
+    def test_release_comparison_distinguishes_bytes_and_invalid_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / "first", root / "second"
+            build_fixture_set(first)
+            shutil.copytree(first, second)
+            release.compare_archives(first, second)
+            target = release.TARGETS[0]
+            output = second / target
+            binary = output / "procward"
+            archive = output / f"procward-{target}.zip"
+            original = archive.read_bytes()
+            with zipfile.ZipFile(archive) as bundle:
+                entries = [(i, bundle.read(i)) for i in bundle.infolist()]
+            info, data = entries[0]
+            info.date_time = (2020, 1, 1, 0, 0, 0)
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for entry, payload in entries:
+                    bundle.writestr(entry, payload)
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS mismatch"):
+                release.compare_archives(first, second)
+            release.manifest(second, write=True)
+            with self.assertRaisesRegex(ValueError, "ZIP metadata or encoding differs"):
+                release.compare_archives(first, second)
+            binary.write_bytes(data + b"changed payload")
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for entry, payload in entries:
+                    bundle.writestr(entry, binary.read_bytes() if entry.filename == binary.name else payload)
+            release.manifest(second, write=True)
+            with self.assertRaisesRegex(ValueError, "different members: procward"):
+                release.compare_archives(first, second)
+            archive.unlink()
+            with self.assertRaisesRegex(ValueError, "missing.*packages"):
+                release.compare_archives(first, second)
 
 
 if __name__ == "__main__":

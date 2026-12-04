@@ -55,7 +55,10 @@ asserted). macOS debug builds set `split-debuginfo = "packed"` and include the
 Apple-standard `procward.dSYM` bundle, checked with `dwarfdump --verify`.
 Linux/FreeBSD retain embedded DWARF; `readelf` asserts debug info/line sections.
 Symbol files are covered by the zip's checksum/provenance and compared byte-for-byte
-at fan-in; binaries inside are also individual attestation subjects.
+at fan-in; binaries inside are also individual attestation subjects. ZIP entries
+use a fixed timestamp, stable name order and portable modes. This makes packaging
+independent of file mtimes and host permissions; it does not make changed binary
+or symbol inputs reproducible.
 
 Local comparison, x86_64-unknown-linux-gnu, rustc 1.99.1 / LLVM 23.1.1, same
 source and profile except opt-level (2026-10-28):
