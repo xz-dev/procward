@@ -42,6 +42,7 @@ def build(tree, target, mode):
     flags = [
         f"--remap-path-prefix={tree}=C:/procward-src",
         "-Clink-arg=/Brepro", "-Clink-arg=/INCREMENTAL:NO", "-Clink-arg=/PDBALTPATH:%_PDB%",
+        "-Clinker=rust-lld", "-Clink-arg=/pdbsourcepath:C:/procward-src",
     ]
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     prefix = ["cargo", "build", "--locked", "--target", target, "--bin", "procward"]
@@ -69,7 +70,7 @@ def build_at_fixed_root(trees, target, cdb):
     for index, tree in enumerate(trees, 1):
         command("git", "worktree", "add", "--detach", str(root), os.environ["GITHUB_SHA"], cwd=tree)
         try:
-            files = build(root, target, "msvc")
+            files = build(root, target, "lld-thin-lto")
             outputs.append([f.read_bytes() for f in files])
             (evidence / f"fixed-root-{index}.exe").write_bytes(outputs[-1][1])
             (evidence / f"fixed-root-{index}.pdb").write_bytes(outputs[-1][2])
@@ -95,17 +96,17 @@ def main():
     cdb = native_debugger({"x86_64": "x64", "aarch64": "arm64"}[args.target.split("-")[0]])
     print(f"Native CDB: {cdb or 'not available'}", flush=True)
     proven = []
-    first, second = [build(t, args.target, "msvc-thin-lto") for t in trees]
-    print("=== msvc-thin-lto different checkout paths ===", flush=True)
+    first, second = [build(t, args.target, "lld-thin-lto") for t in trees]
+    print("=== lld-thin-lto different checkout paths ===", flush=True)
     equal = compare(*[[f.read_bytes() for f in files] for files in (first, second)])
     if cdb:
         for files in (first, second):
             verify_symbols(cdb, files[1])
         if equal:
-            proven.append("msvc-thin-lto different checkout paths")
-    print("=== msvc-thin-lto fixed physical path ===", flush=True)
+            proven.append("lld-thin-lto different checkout paths")
+    print("=== lld-thin-lto fixed physical path ===", flush=True)
     if build_at_fixed_root(trees, args.target, cdb):
-        proven.append("msvc-thin-lto fixed physical path")
+        proven.append("lld-thin-lto fixed physical path")
     if not proven:
         sys.exit("No candidate proved byte-identical dist/debug PE and PDB with native symbol resolution")
     print(f"Verified native candidate(s): {', '.join(proven)}", flush=True)
