@@ -63,12 +63,16 @@ def compare(first, second):
 def build_at_fixed_root(trees, target, cdb):
     """Rebuild entire trees without reusing objects at the same physical path."""
     root = trees[0].parent / "canonical-build-root"
+    evidence = Path(os.environ["RUNNER_TEMP"]) / "procward-pdb-comparison"
+    evidence.mkdir()
     outputs = []
-    for tree in trees:
+    for index, tree in enumerate(trees, 1):
         command("git", "worktree", "add", "--detach", str(root), os.environ["GITHUB_SHA"], cwd=tree)
         try:
             files = build(root, target, "msvc")
             outputs.append([f.read_bytes() for f in files])
+            (evidence / f"fixed-root-{index}.exe").write_bytes(outputs[-1][1])
+            (evidence / f"fixed-root-{index}.pdb").write_bytes(outputs[-1][2])
             if cdb:
                 verify_symbols(cdb, files[1])
         finally:
