@@ -1,11 +1,19 @@
+# pi-integration-contract Specification
+
 ## Purpose
 
 Let pi use an independently developed procward binary through a small managed-startup and lifecycle contract without importing pi into core testing or loading pi's full CLI twice.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Integrate after standalone release
-Pi integration SHALL be a normal pi change after procward's independently tested v0.1.0 release. It SHALL bundle a matching binary and establish ownership before extensions/tasks and heavy CLI imports. The outer bootstrap SHALL remain lightweight and the full CLI graph SHALL load only in the inner managed runtime or explicit opt-out path.
+Pi integration SHALL be a normal Pi change after procward's independently tested v0.1.0 release. Pi SHALL pin vendored helper source to a verified published procward tag and build the matching native helper with the locked dependency graph as part of the same Pi runtime build. Ownership-enabled source/npm and compiled layouts SHALL use the matching build's helper without requiring a separate procward installation. Pi SHALL establish ownership before extensions/tasks and heavy CLI imports. The outer bootstrap SHALL remain lightweight and the full CLI graph SHALL load only in the inner managed runtime or explicit opt-out path.
+
+For ownership-enabled npm packages and compiled executables, Pi SHALL build the helper with the pinned procward source's `dist` Cargo profile and locked dependencies. This optimizes the distributed helper for size and keeps its build settings in one place: procward defines the profile; Pi selects it and packages its output.
+
+#### Scenario: Pi packages its default helper
+- **WHEN** Pi stages the helper for an npm package or embeds it in a compiled executable
+- **THEN** the staged or materialized helper matches the `dist` binary from that Pi build for the same target
 
 #### Scenario: Default pi startup
 - **WHEN** supported pi starts with ownership enabled
@@ -68,7 +76,7 @@ On Unix owner loss, pi SHALL request shutdown without restarting suspended input
 - **THEN** it arms the bounded owner-loss path despite the shutdown re-entry guard
 
 ### Requirement: Keep application policy and README changes in pi
-Pi SHALL retain hook execution, UI redraw, packaging policy and application-specific task handling. Its normal owning patch-ref workflow SHALL carry the README process-tree ownership link to procward and other pi integration changes. Procward core CI/release SHALL not depend on those application tests.
+Pi SHALL retain hook execution, UI redraw, packaging policy and application-specific task handling. Its normal downstream workflow SHALL carry the README process-tree ownership link to procward on Pi's documentation-owning `ci` ref and carry runtime integration on its process-ownership patch ref. Procward core CI/release SHALL not depend on those application tests.
 
 #### Scenario: Pi feature list gains its procward link
 - **WHEN** the adapter change is integrated through pi's current owning patch ref

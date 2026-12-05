@@ -1,8 +1,10 @@
+# platform-backends Specification
+
 ## Purpose
 
 Provide four-platform ownership with standard facilities, explicit startup failures and honest boundaries rather than assuming that process groups or drop guards supply universal containment.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Complete all four platforms for v0.1.0
 Procward v0.1.0 SHALL support Linux, FreeBSD, macOS and Windows. Linux SHALL include GNU and musl on x64, arm64 and riscv64; both riscv64 targets are required release assets. Every Linux CI/release runtime row SHALL execute inside a disposable full-system guest with a kernel distinct from the actual host: Ubuntu 24.04 GNU or Alpine 3.24 musl through reviewed immutable `vmactions/ubuntu-vm` / `vmactions/alpine-vm` revisions and explicit image/builder provenance. Each guest SHALL use the official native Rust HOST toolchain for its exact target triple, never an Alpine distro alias, qemu-user/binfmt/container execution path or build-only substitute. RISC-V SHALL be identified as full-system QEMU CPU emulation with a RISC-V guest kernel, not native hardware/performance evidence or host-kernel semantic checks. Linux-first development SHALL be an ordering choice, not a released reduction of scope. An unfinished backend SHALL appear as failed/incomplete development CI, not a false passing release result.
@@ -35,19 +37,23 @@ Linux SHALL provide child-subreaper ownership, safe stable-target signalling and
 - **WHEN** the parent disappears between arming its death wake and granting payload execution
 - **THEN** startup denies payload side effects and cleans up already created roles
 
-### Requirement: Prefer an owned Linux cgroup v2 workload group with a visible fallback
-Linux SHALL try to create a workload group only inside the owner's own current cgroup v2 group, prove `cgroup.kill` on that empty group, and join the payload before it can execute or fork, while owner, anchor and terminal keeper stay outside. KILL SHALL cover the whole group; completion SHALL need ECHILD and an unpopulated group; the creating owner SHALL keep the group across anchor loss and remove only its own empty groups; after owner loss the surviving anchor SHALL remove the confirmed-empty group through the owner's parent handle and group name, and an already-removed group SHALL count as removed. Procward SHALL NOT change host controllers, delegation, mounts, permissions or services. Without usable delegation procward SHALL attempt exactly one startup diagnostic and keep the subreaper backend with KILL through a streaming walk of identity-validated nondirect pidfds that holds a constant number of descriptors, treats EMFILE/ENFILE as an incomplete pass and stops at the original deadline. A diagnostic SHALL be one write attempt without TTIN/TTOU masking or EINTR/EIO retry; a kernel-denied diagnostic MAY be dropped. Neither backend SHALL claim more than SIGKILL: a live or unknown member SHALL NOT be reported as clean, and the original deadline SHALL NOT be extended.
+### Requirement: Prefer an owned Linux cgroup v2 workload group
+Linux SHALL try to create a workload group only inside the owner's own current cgroup v2 group, prove `cgroup.kill` on that empty group, and join the payload before it can execute or fork, while owner, anchor and terminal keeper stay outside. KILL SHALL cover the whole group; completion SHALL need ECHILD and an unpopulated group; the creating owner SHALL keep the group across anchor loss and remove only its own empty groups; after owner loss the surviving anchor SHALL remove the confirmed-empty group through the owner's parent handle and group name, and an already-removed group SHALL count as removed. Procward SHALL NOT change host controllers, delegation, mounts, permissions or services. Without usable delegation procward SHALL keep the subreaper backend with KILL through a streaming walk of identity-validated nondirect pidfds that holds a constant number of descriptors, treats EMFILE/ENFILE as an incomplete pass and stops at the original deadline. Procward SHALL attempt exactly one fallback startup notice only when `PROCWARD_DEBUG=1`, independently of `--quiet`. An eligible diagnostic SHALL be one write attempt without TTIN/TTOU masking or EINTR/EIO retry; a kernel-denied diagnostic MAY be dropped. Neither backend SHALL claim more than SIGKILL: a live or unknown member SHALL NOT be reported as clean, and the original deadline SHALL NOT be extended.
 
 #### Scenario: Delegated group is usable
 - **WHEN** the owner's own cgroup accepts a new child group with `cgroup.kill` and membership transfer
 - **THEN** the payload is a member before its first fork, no fallback diagnostic is printed, and cleanup kills and removes the group
 
 #### Scenario: Delegation is absent
-- **WHEN** the owner cannot create or use a group in its own cgroup
-- **THEN** startup attempts the fallback diagnostic once and cleanup uses the subreaper and recursive pidfd KILL
+- **WHEN** the owner cannot create or use a group in its own cgroup and `PROCWARD_DEBUG` is unset
+- **THEN** cleanup uses the subreaper and recursive pidfd KILL without printing a fallback startup notice
+
+#### Scenario: Debug exposes the fallback reason
+- **WHEN** the owner cannot create or use a group in its own cgroup and `PROCWARD_DEBUG=1`
+- **THEN** startup attempts the fallback notice once, naming the reason and backend, even with `--quiet`
 
 #### Scenario: Diagnostic from a background job on a TOSTOP terminal
-- **WHEN** the fallback diagnostic is written to a TOSTOP terminal by a background job
+- **WHEN** a debug-enabled background job attempts the fallback notice on a TOSTOP terminal
 - **THEN** the kernel denial stands, no diagnostic bytes reach the terminal, and the job sees no repeated SIGTTOU
 
 #### Scenario: Live ancestor blocks adoption in the fallback
