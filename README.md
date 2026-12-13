@@ -3,7 +3,8 @@
 Procward owns a command's process tree and provides job control for CLI programs
 on Linux, FreeBSD, macOS and Windows. By default, it cleans up owned work when the command
 exits or its owner disappears, while preserving the command's exit status.
-macOS cleanup is best-effort for observed descendants, not kernel containment.
+On macOS, procward can also recover some detached children after the command
+exits. [Cleanup is best-effort](docs/platforms.md#macos-cleanup-scope), not kernel containment.
 
 ## Installation
 
@@ -19,7 +20,7 @@ cargo install --locked procward
 Or build a tagged release directly from the Git repository:
 
 ```sh
-cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.4.1 procward
+cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.5.0 procward
 ```
 
 ### Prebuilt binaries
@@ -30,7 +31,7 @@ Download your target's `procward-<target>.zip` and `SHA256SUMS` from
 
 ```sh
 # Substitute the published version and your target.
-tag=v0.3.0
+tag=v0.5.0
 target=x86_64-unknown-linux-gnu
 asset="procward-$target.zip"
 gh release download "$tag" --repo xz-dev/procward --pattern "$asset" --pattern SHA256SUMS
@@ -72,10 +73,11 @@ Arguments execute directly, without an added shell. Durations use integer `s`
 or `ms`; require `0 < fatal-grace <= grace < cleanup-deadline`. Defaults are
 6s, 3s and 7500ms. Use `procward --help` for options.
 
-Routine diagnostics, such as the Linux cgroup fallback notice, are silent by
-default. Set `PROCWARD_DEBUG=1` to see them on stderr. `--quiet` suppresses
-nonfatal cleanup warnings, even with debug enabled. Neither setting changes
-command output, fatal errors or cleanup behavior.
+**Upgrading from 0.4.x:** Remove `--quiet` if you used it only to hide the Linux
+fallback notice. In 0.5.0, routine notices are silent by default and `--quiet`
+hides nonfatal cleanup warnings. Set `PROCWARD_DEBUG=1` to see routine notices.
+Neither setting changes command output, fatal errors or cleanup behavior.
+See [diagnostic settings](docs/contract.md#quiet-startup).
 
 Task controllers can add `--retain-descendants` to receive the primary result
 while ordinary background work continues under ownership. The tree ends on

@@ -266,7 +266,7 @@ untrusted checksum mirror. Replace `EXPECTED_TAG_COMMIT` below.
 
 ```sh
 repo=xz-dev/procward
-tag=v0.1.1
+tag=v0.5.0
 target=x86_64-unknown-linux-gnu
 commit=EXPECTED_TAG_COMMIT
 asset="procward-$target.zip"

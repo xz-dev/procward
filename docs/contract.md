@@ -160,9 +160,9 @@ pi's later adapter, implement the same documented boundary independently.
 
 ## Quiet startup
 
-Routine procward notices are silent by default, including in retained task
-mode. Set `PROCWARD_DEBUG=1` to see them on stderr; other values do not enable
-notices. Cleanup warnings, such as a denied signal or a leftover workload
+Starting with 0.5.0, routine procward notices are silent by default, including
+in retained task mode. Set `PROCWARD_DEBUG=1` to see them on stderr; other
+values do not enable notices. Cleanup warnings, such as a denied signal or a leftover workload
 group, remain visible unless the run uses `--quiet`. With both settings,
 procward attempts debug notices but not cleanup warnings.
 
