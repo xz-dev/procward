@@ -78,8 +78,13 @@ macOS SHALL retain observed process identities across reparenting and validate P
 - **WHEN** a previously observed descendant changes session/parent without changing its validated identity
 - **THEN** it remains a cleanup target while unrelated processes are excluded
 
+#### Scenario: Detached direct worker retains its parent identity
+- **WHEN** a non-PTY primary has exited but is not yet reaped and a previously unseen worker has left the task group and been adopted by PID 1
+- **THEN** the anchor checks PID 1's children once and can recover a direct worker with the primary's matching 64-bit unique ID as its recorded parent and a revalidated child identity and PPID
+- **AND** the normal cleanup or retention policy applies without changing the primary result, signalling unrelated processes or granting authority from a parent version alone
+
 #### Scenario: Descendant escapes before observation
-- **WHEN** a fixture detaches and reparents to launchd before the first observation
+- **WHEN** a fixture detaches and reparents to launchd before the first observation and no verifiable parent link remains
 - **THEN** the test/documentation identify the best-effort escape window and attribute fixture rescue separately rather than claim universal no-leak containment
 
 #### Scenario: Observer is lost

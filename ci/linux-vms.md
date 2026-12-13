@@ -1,9 +1,9 @@
 # Full-system Linux CI boundary
 
 The Linux paths in `ci.yml` and `release.yml` use the local composite action
-`.github/actions/linux-vm`. This is workflow implementation, **not evidence of a
-successful remote matrix**. Actual CI and non-publishing release runs must pass
-before integration/release. Local `ci/vm-test.py` remains supported and unchanged.
+`.github/actions/linux-vm`. See [CI and release verification records](../docs/ci-release.md#verification-records)
+for results by commit and [release rehearsals](../docs/ci-release.md#reproduce-a-release-candidate-before-tagging)
+for the checks on each new candidate. Use `ci/vm-test.py` for local testing.
 
 ## Signed Ubuntu package mirror
 
@@ -168,7 +168,7 @@ workflows; new full-system results never borrow qemu-user unsupported-case credi
    frozen checksums, attestation and publish conditions remain unchanged; manifest
    fan-in additionally requires the independent hazard job.
 
-Remote gates still need evidence: provider boot/SSH identity/monitor behavior,
-image cgroup support, exact native Rust availability, RISC-V compile time and all
-unchanged fixture deadlines. A failure at any gate is not permission to run on the
-host, increase product deadlines, omit target coverage or claim a passing matrix.
+Every run must verify provider boot, SSH identity and monitor behavior, guest
+cgroup support, exact native Rust tools, and build and fixture deadlines.
+A failure at any gate is not permission to run on the host, increase product
+deadlines, omit target coverage or claim a passing matrix.

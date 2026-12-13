@@ -222,7 +222,8 @@ not drain/close is unconfirmed cleanup, even if X was zero. Native leases, the
 policy publication channel and Windows Job handles never travel on task control
 or into ordinary children. A blocked controller cannot hold up native cleanup;
 record buffering is bounded, and the final transport flush has a configured
-cleanup-deadline bound. Darwin C confirms a best-effort sweep, not containment.
+cleanup-deadline bound. Darwin C confirms a [best-effort sweep](platforms.md#macos-cleanup-scope),
+not containment.
 EOF following C is required evidence that the owning helper closed its endpoint.
 EOF on the separate application pipe is owner loss, not this task completion.
 
@@ -256,7 +257,9 @@ Retained tasks use the same [diagnostic settings](#quiet-startup) as other runs.
 Darwin remains best-effort, not kernel containment. For non-PTY execution,
 procward also discovers members of the primary's original task process group
 after the primary exits, so ordinary same-group background work does not require
-a prior observer scan. This discovery applies to both lifecycle policies:
+a prior observer scan. A [one-time check for adopted direct children](platforms.md#macos-cleanup-scope)
+can also recover a worker outside that group if its original parent identity
+is still available. Both checks apply to both lifecycle policies:
 default primary exit still starts cleanup immediately; retained mode leaves
 healthy work running until completion or a cleanup request. The primary stays
 unreaped to reserve its PID/process-group

@@ -29,9 +29,37 @@ original capability assertions and deadlines. Linux jobs use both cgroup and
 forced-fallback passes, plus an additional separately bounded x64 GNU hazard job.
 [Provider revisions, image provenance, copy-only transfer, network restriction
 and outside-guest deadlines](../ci/linux-vms.md) define the implementation.
-Actual remote CI/dry-run verification is still required; historical container
-results below do not close this new gate. Non-Linux behavior and all publication
-eligibility/authorization conditions are unchanged.
+For completed runs, see [verification records](#verification-records).
+
+## Verification records
+
+These results apply to the named commits, not to later changes.
+
+- **CI, `2f44b2d` (2026-12-05):** [all 13 jobs passed](https://github.com/xz-dev/procward/actions/runs/47496014109)
+  on the first attempt: twelve targets and the separate adversarial VM.
+  The [RISC-V GNU](https://github.com/xz-dev/procward/actions/runs/47496014109/job/145599181581)
+  and [RISC-V musl](https://github.com/xz-dev/procward/actions/runs/47496014109/job/145599181555)
+  full-system guests each recorded 93 passes with cgroups and 88 passes in
+  forced fallback. Five cgroup-only cases passed with cgroups and were marked
+  `not-applicable` in fallback. Both `linux-vm-<target>` artifacts contained
+  `vm-results.json` with guest and provider completion, zero failures, no
+  leftover processes, no harness rescue and no OOM kills.
+  On [Intel macOS](https://github.com/xz-dev/procward/actions/runs/47496014109/job/145599181554)
+  and [Apple Silicon](https://github.com/xz-dev/procward/actions/runs/47496014109/job/145599181545),
+  each job reported 65 tests passed. That count includes a [deliberate escape
+  demonstration](platforms.md#macos-cleanup-scope): both logs label the surviving
+  worker `HARNESS RESCUE`, not product cleanup.
+- **[v0.4.1](https://github.com/xz-dev/procward/releases/tag/v0.4.1), `233e9cc` (2026-12-03):**
+  [tag CI](https://github.com/xz-dev/procward/actions/runs/47123440883) passed 13/13.
+  The [non-publishing dry run](https://github.com/xz-dev/procward/actions/runs/47103534271)
+  passed the build, test and manifest checks; attestation and publication were
+  skipped by design. The [tag release](https://github.com/xz-dev/procward/actions/runs/47123440797)
+  passed 29/29 and published 24 ZIPs plus `SHA256SUMS`, including release and
+  debug ZIPs for both RISC-V targets.
+
+The v0.4.1 release predates the [two-rehearsal requirement](#reproduce-a-release-candidate-before-tagging).
+Neither that release nor a green push build replaces the two independent
+rehearsals and byte comparison for a new candidate.
 
 ## Size-first distribution builds
 
@@ -269,7 +297,8 @@ for additional policy controls.
 
 ## Verified setup checkpoint — not a release
 
-Code/configuration `12eb25b` (2026-10-28):
+**Historical container and qemu-user results** for `12eb25b` (2026-10-28).
+For full-system VM runs and a published release, see [verification records](#verification-records).
 
 - [CI 40643574061](https://github.com/xz-dev/procward/actions/runs/40643574061):
   all twelve rows successful on attempt 1.
@@ -344,6 +373,6 @@ assertion/deadline or product code was changed for that rerun; root cause is not
 established and remains a pre-tag review risk, not a claimed fix. Image-refactor
 dry run `40656679344` also reproduced this blocked-output timeout on **native
 x86_64 musl**, reporting harness rescue; no emulator exception applies to that
-failure. The `12eb25b` checkpoint CI and dry run passed on attempt 1. Independent implementation review
-(task 5.5), owner prerequisites/release (section 6), later pi integration (section
-7) and full-system riscv64 coverage remain open.
+failure. The `12eb25b` checkpoint CI and dry run passed on attempt 1. At that
+checkpoint, independent review, publication, pi integration and full-system
+RISC-V coverage were still open.

@@ -1,11 +1,8 @@
 # Development
 
-This checkout implements standalone lifecycle/platform ownership, Unix terminal
-job control and generic application/task contracts for change
-`extract-procward-core`. Release setup is described in [ci-release.md](ci-release.md);
-the independent pre-tag review, owner-controlled immutable-release prerequisite,
-first release and later pi integration remain separate tasks. No tests launch pi
-or use pi-env source/fixtures.
+Procward tests lifecycle and platform ownership, Unix terminal job control and
+application/task contracts independently of pi and pi-env. For completed runs
+and the checks required before a new tag, see [CI and releases](ci-release.md#verification-records).
 
 ## Build and checks
 
@@ -45,12 +42,10 @@ itself stays the guest-side 5-second case budget with hard `cgroup.kill`. The
 ordinary suite does not silently count that case as executed. Run both commands
 for full local Linux coverage.
 
-**Remote verification gate:** GNU, musl and riscv64 CI/release jobs now provision
-copy-only full-system VM Actions with official exact-target Rust tools. They use
-the same guest test driver, both ordinary modes and a separately bounded hazard
-VM. [Provider pins, resources, networking and execution plan](../ci/linux-vms.md)
-describe the boundary. Actual remote full-matrix CI and dry-run release evidence
-remain pending; do not merge or release on the strength of local/static results.
+**Remote verification:** All six Linux CI and release targets run both ordinary
+modes in [copy-only full-system VMs](../ci/linux-vms.md) with official
+exact-target Rust tools. A separate x64 GNU VM runs the adversarial case.
+Local checks do not replace remote CI or [release rehearsals](ci-release.md#reproduce-a-release-candidate-before-tagging).
 
 Build binaries and examples explicitly before focused or `--all-targets` tests:
 the example's test harness is not its executable image, and the native Darwin
@@ -163,15 +158,16 @@ owner termination without destructors, primary versus Job completion, native
 Darwin tests cover retained identity after setsid/reparenting, denied identity
 queries, birth/UID/PID mismatches, owner loss, a native explicitly inventoried
 observer-loss fallback and a separately rescued pre-observation escape
-demonstration. The CLI early-observer-loss case asserts failure 125 and the
-published limitation; any survivors are labelled test harness cleanup, not
-product cleanup. PID-file readiness does not establish observation. Darwin
-completion is best-effort.
+demonstration. The CLI early-observer-loss case asserts failure 125 with debug
+notices both off and on. Only `PROCWARD_DEBUG=1` prints the pre-observation
+notice. Any survivors are labelled test harness cleanup, not product cleanup.
+PID-file readiness does not establish observation. Darwin completion is best-effort.
 
 The raw-terminal anchor-loss regression in CI `40718431017` at `24f14ab`
 returned 125 with the explicit macOS pre-observation limitation, then failed its
-unconditional owned-identity absence check. That test now permits labelled
-harness cleanup of known fixture PIDs only when the product emits
+unconditional owned-identity absence check. The macOS terminal test enables
+`PROCWARD_DEBUG=1` and permits labelled harness cleanup of known fixture PIDs
+only when the product emits
 `macOS best-effort observer lost; pre-observation descendants may escape after reparenting`.
 Status 125, original teardown deadline, terminal restoration and unrelated
 foreground-state assertions remain strict. Without that message, identity
@@ -213,6 +209,97 @@ negative control failed cleanly on deadline and reported its own rescue.
 A child-only Linux seccomp filter also denies PR_SET_PDEATHSIG to verify required
 wake setup refuses payload execution. Omitting arming made that new negative
 control fail with payload status 0 instead of 125; the syscall was restored.
+
+## macOS agent sample
+
+The 20 published Pi releases from [2026-12-04](https://github.com/xz-dev/pi/releases/tag/xz-v1.7.0-xz.452.1.gc385f365)
+through [2026-12-13 07:49:42 UTC](https://github.com/xz-dev/pi/releases/tag/xz-v1.10.0-xz.498.1.ga8eb1677)
+each vendored the [procward v0.4.1](https://github.com/xz-dev/procward/tree/v0.4.1)
+Git tree (`0ced5282dc054f4e99121a5eab9eb4b4630d3d03`). These are non-admin
+runs of the packaged agent with a [test extension](https://github.com/xz-dev/pi/blob/a8eb1677a530823c6638f1700b119651bde08a64/scripts/fixtures/owner/extension.mjs),
+not a sample of user sessions or a procward release gate.
+
+Each release's `binary-acceptance.json` contains `ownerLifecycle.rows` for
+`darwin-arm64`, `darwin-x64-baseline` and `darwin-x64-modern`. The [runner](https://github.com/xz-dev/pi/blob/a8eb1677a530823c6638f1700b119651bde08a64/scripts/smoke-owner-lifecycle.mjs#L356-L400)
+checks one designated descendant immediately after the agent closes, before
+fixture cleanup. All 300 rows reported `aliveBefore: true`, `peerAlive: true`
+and `guardExpired: false`.
+
+| Cases | Descendant still live (`aliveAfter: true`) | Interpretation |
+| --- | ---: | --- |
+| `normal-double-fork`, `kill-double-fork` | 0 / 120 | Normal exit or SIGTERM; passed |
+| `normal-setsid`, `kill-setsid` | 0 / 120 | Normal exit or SIGTERM; passed |
+| `darwin-fast-escape` | 0 / 60 | `known-limitation` regardless of outcome; not credited as passes |
+
+The [fast case](https://github.com/xz-dev/pi/blob/a8eb1677a530823c6638f1700b119651bde08a64/scripts/fixtures/owner/descendant.mjs#L61-L85)
+omits a 500 ms delay but does not force detachment to beat observation. The
+[procward test](platforms.md#macos-cleanup-scope) deliberately delays the first
+scan. The two results are compatible. Published builds also exclude failed
+release attempts. Neither result estimates a field leak rate.
+
+For a field measurement, sample representative tasks independently of outcome.
+Use an independent observer to identify descendants and check them at the
+cleanup deadline, before rescue. Count tasks with a live owned descendant, not
+PIDs. Report inconclusive observations separately and split results by workload,
+architecture and exit or cancellation. A successful `C best-effort` alone cannot
+supply the numerator.
+
+## A targeted macOS discovery experiment
+
+**One parent link survived adoption, but not a subsequent `exec`.**
+In XNU 11417.140.69,
+[reparenting](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_exit.c#L3419-L3424)
+changes the current parent, not the [recorded parent ID](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/sys/proc_internal.h#L287).
+But [exec can set that ID from the new parent](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_proc.c#L2505-L2526).
+
+An unprivileged C probe ran once on macOS Sequoia 15.8.1 (24H32), x86_64
+Quickemu, Apple Clang 17.0.0. Two separate parents each forked a worker.
+Each worker called `setsid()` and signalled readiness through a pipe. The probe
+recorded the parent identities, released the parents and waited for their exit
+before looking up the workers. `proc_listpids(PROC_PPID_ONLY, 1, ...)` found
+both workers. The probe queried only the fixture identities and verified PPID 1
+and a separate process group for each. It then requested `exec` in the target
+worker and repeated the checks after the new image acknowledged startup.
+
+| Observation | Worker unique ID | `p_puniqueid` | `p_orig_ppidversion` |
+| --- | ---: | ---: | ---: |
+| Target after adoption (saved parent: ID 645, version 1517) | 646 | 645 | 1517 |
+| Same target after `exec` | 646 | 1 | 1517 |
+| Unrelated control, both checks | 648 | 647 | 1519 |
+
+The control never matched. Closing the pipes ended both workers; the probe
+confirmed both were gone. It did not use procward or send cleanup signals.
+The [original parent version is a 32-bit field](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/sys/proc_info_private.h#L45-L53)
+[carried through exec](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/kern_fork.c#L985-L1008),
+not a standalone proof of ownership. A missing intermediate parent still breaks
+the chain. This tests one discovery hypothesis, not cleanup effectiveness,
+Apple Silicon behavior or the cost of a wider scan.
+
+### Post-exit regression
+
+The [native regression](../src/darwin.rs) delays the first inventory scan until
+an unobserved direct worker has left the group and been adopted by PID 1.
+The primary is still waitable: `WNOWAIT` preserves its identity, and [XNU
+requires a nonzero `proc_pidinfo` argument to query the zombie](https://github.com/apple-oss-distributions/xnu/blob/43a90889846e00bfb5cf1d255cdc0a701a1e05a4/bsd/kern/proc_info.c#L2166-L2183).
+Only the primary lookup requests zombies. Check default cleanup, retention
+until cancellation, status 23 and the unrelated orphan's survival. A simulated
+PID reuse during revalidation must neither claim the replacement nor delay
+completion. Verify same-group discovery before the adoption scan, and keep the
+separate escape demonstration with no pinned primary.
+
+```sh
+# Native macOS only
+cargo build --locked --bins --examples
+cargo test --locked --bin procward retained_group_discovers -- --nocapture
+```
+
+The test failed on `2f44b2d` with `detached worker survived` and passed with
+the exit scan on the Intel VM above. In one alternating comparison of release
+builds (10 warmups and 100 timed `procward run -- /usr/bin/true` calls each,
+209 children of PID 1 at the start), median wall time was 20.98 ms before
+and 20.73 ms after; p95 was 25.16 and 24.59 ms. These timings include launch
+and guest scheduling. They do not show a speedup or bound the cost on larger
+systems. The scan reads one candidate identity per listed PID 1 child.
 
 ## Pre-tag review fix-forward
 
@@ -341,6 +428,10 @@ are preserved; [licensing.md](licensing.md) lists all 64 locked crate/versions.
 
 ## Original ten-row section 2–3 checkpoint
 
+The following checkpoints predate full-system Linux CI. Their task counts,
+unsupported cases and outstanding work describe those commits only. See
+[verification records](ci-release.md#verification-records) for later results.
+
 Code commit `eb8ca7d`: [run 40545740279](https://github.com/xz-dev/procward/actions/runs/40545740279)
 completed **success on all ten rows**, with real fixture execution:
 
@@ -371,8 +462,8 @@ setting or pi/pi-env code was changed in this slice.
 The binding riscv64 addition is implemented at `41210c0` in
 [run 40557371203](https://github.com/xz-dev/procward/actions/runs/40557371203).
 All twelve workflow rows concluded successfully after the ordinary failed-row
-rerun (attempt 2). This closes the reopened task 2.2; tasks 1–3 are again complete
-(14/34), with sections 4–7 still pending. This is not release acceptance.
+rerun (attempt 2). At that point task 2.2 was closed again and tasks 1–3 were
+complete (14/34). This run tested qemu-user, not full-system RISC-V guests.
 
 | Target | Result in 40557371203 |
 | --- | --- |
@@ -399,7 +490,7 @@ cases product passes. Job summaries count/list them: seccomp installation
 `ENOSYS` in both rows, plus known-missing-path std spawn returning a child exiting
 127 through qemu's broken vfork/posix_spawn error path in GNU. Musl's exec-error
 assertions ran normally. Genuine primary status 127 remains strict in both.
-See [platforms.md](platforms.md) for exact limits and full-system VM follow-up.
+See [platforms.md](platforms.md#riscv64-execution-and-release-scope) for the replacement full-system executor.
 Timing scale stays **1×**, with no wider budgets or weakened native assertions.
 No product code was changed for emulation.
 
@@ -510,10 +601,9 @@ allowing only that known lint reports no other warnings. No unrelated lint fix
 was added. FreeBSD's existing vendored process-wrap unused-import warning also
 remains unchanged.
 
-Tasks 4.7–4.9 are complete. Independent pre-tag review (5.5), owner-controlled
-release prerequisites/publication (6), pi integration (7), and full-system
-riscv64 coverage remain open. No tags, releases, settings or pi/pi-env code were
-changed by this slice.
+At this checkpoint tasks 4.7–4.9 were complete. Independent pre-tag review
+(5.5), publication (6), pi integration (7) and full-system RISC-V coverage
+were still open. This slice changed no tags, releases, settings or pi/pi-env code.
 
 ### Ordinary intermediaries
 
