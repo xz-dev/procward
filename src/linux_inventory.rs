@@ -8,6 +8,7 @@ use rustix::{
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
+    path::Path,
 };
 
 pub struct Inventory(
@@ -436,8 +437,19 @@ impl Inventory {
 }
 
 pub fn children() -> io::Result<Vec<Pid>> {
-    fs::read_to_string("/proc/thread-self/children")?
-        .split_whitespace()
+    match fs::read_to_string("/proc/thread-self/children") {
+        Ok(text) => parse_children(&text),
+        // Kernels built without CONFIG_PROC_CHILDREN (such as Android) have no children files;
+        // scan /proc for processes whose parent is this process instead.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            scan_children(Pid::from_raw(std::process::id() as i32))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_children(text: &str) -> io::Result<Vec<Pid>> {
+    text.split_whitespace()
         .map(|raw| {
             raw.parse()
                 .ok()
@@ -458,6 +470,62 @@ fn vanished(error: &io::Error) -> bool {
         || error.raw_os_error() == Some(Errno::SRCH.raw_os_error())
 }
 
+// Fallback inventory for kernels without CONFIG_PROC_CHILDREN.
+fn proc_parent_scan_in(proc_root: &Path) -> io::Result<Vec<(Pid, Pid, u64)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(proc_root)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if vanished(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+            .and_then(Pid::from_raw)
+        else {
+            continue;
+        };
+        let stat =
+            match fs::read_to_string(proc_root.join(pid.as_raw_pid().to_string()).join("stat")) {
+                Ok(text) => text,
+                // Unrelated processes under hidepid/SELinux may be unreadable; skip them without
+                // aborting the fallback scan.
+                Err(error)
+                    if vanished(&error) || error.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+        let (parent, born) = parse_parent_birth(&stat)?;
+        if let Some(parent) = parent {
+            found.push((pid, parent, born));
+        }
+    }
+    Ok(found)
+}
+
+fn scan_children(parent: Option<Pid>) -> io::Result<Vec<Pid>> {
+    let Some(parent) = parent else {
+        return Ok(Vec::new());
+    };
+    Ok(proc_parent_scan_in(Path::new("/proc"))?
+        .into_iter()
+        .filter(|(_, p, _)| *p == parent)
+        .map(|(pid, _, _)| pid)
+        .collect())
+}
+
+fn scan_edges(parent: Pid) -> io::Result<Vec<(Pid, u64)>> {
+    Ok(proc_parent_scan_in(Path::new("/proc"))?
+        .into_iter()
+        .filter(|(_, p, _)| *p == parent)
+        .map(|(pid, _, born)| (pid, born))
+        .collect())
+}
+
 // Children of `parent` whose own stat still names it, with their birth; no handles are held.
 fn edges(parent: Pid) -> io::Result<Vec<(Pid, u64)>> {
     let tasks = match fs::read_dir(format!("/proc/{parent}/task")) {
@@ -474,7 +542,13 @@ fn edges(parent: Pid) -> io::Result<Vec<(Pid, u64)>> {
         };
         let text = match fs::read_to_string(task.path().join("children")) {
             Ok(text) => text,
-            Err(error) if vanished(&error) => continue,
+            Err(error) if error.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !task.path().exists() {
+                    continue;
+                }
+                return scan_edges(parent);
+            }
             Err(error) => return Err(error),
         };
         for raw in text.split_whitespace() {
@@ -488,13 +562,9 @@ fn edges(parent: Pid) -> io::Result<Vec<(Pid, u64)>> {
                 Err(error) if vanished(&error) => continue,
                 Err(error) => return Err(error),
             };
-            let actual_parent = stat
-                .rsplit_once(')')
-                .and_then(|(_, fields)| fields.split_whitespace().nth(1))
-                .and_then(|v| v.parse::<i32>().ok())
-                .and_then(Pid::from_raw);
+            let (actual_parent, born) = parse_parent_birth(&stat)?;
             if actual_parent == Some(parent) {
-                observed.push((pid, parse_birth(&stat)?));
+                observed.push((pid, born));
             }
         }
     }
@@ -507,6 +577,15 @@ fn birth(pid: Pid) -> io::Result<Option<u64>> {
         Err(error) if vanished(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn parse_parent_birth(stat: &str) -> io::Result<(Option<Pid>, u64)> {
+    let parent = stat
+        .rsplit_once(')')
+        .and_then(|(_, fields)| fields.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<i32>().ok())
+        .and_then(Pid::from_raw);
+    Ok((parent, parse_birth(stat)?))
 }
 
 fn parse_birth(stat: &str) -> io::Result<u64> {
@@ -640,5 +719,76 @@ mod tests {
         let stat = "23 (worker ) (name) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4242 0";
         assert_eq!(parse_birth(stat).unwrap(), 4242);
         assert!(parse_birth("23 (truncated) S 1").is_err());
+    }
+
+    #[test]
+    fn parent_and_birth_parser_handles_comm_and_zero_parent() {
+        let stat = "23 (worker ) (name) S 17 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4242 0";
+        assert_eq!(parse_parent_birth(stat).unwrap(), (Pid::from_raw(17), 4242));
+        let root = "1 (init) S 0 1 1 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 100 0";
+        assert_eq!(parse_parent_birth(root).unwrap(), (None, 100));
+        assert!(parse_parent_birth("23 (truncated) S 17").is_err());
+    }
+
+    #[test]
+    fn children_parser_accepts_whitespace_and_rejects_invalid_entries() {
+        assert_eq!(parse_children("").unwrap(), Vec::new());
+        assert_eq!(
+            parse_children("12  34\n56\t").unwrap(),
+            vec![
+                Pid::from_raw(12).unwrap(),
+                Pid::from_raw(34).unwrap(),
+                Pid::from_raw(56).unwrap(),
+            ]
+        );
+        assert!(parse_children("12 nope").is_err());
+        assert!(parse_children("0").is_err());
+        assert!(parse_children("-5").is_err());
+    }
+
+    #[test]
+    fn proc_parent_scan_filters_matching_parent_and_skips_non_numeric_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "procward-proc-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let write_stat = |name: &str, text: &str| {
+            let dir = root.join(name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("stat"), text).unwrap();
+        };
+        write_stat(
+            "10",
+            "10 (parent) S 1 10 10 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 111 0",
+        );
+        write_stat(
+            "20",
+            "20 (child ) (a) S 10 10 10 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 222 0",
+        );
+        write_stat(
+            "30",
+            "30 (other) S 99 99 99 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 333 0",
+        );
+        write_stat(
+            "self",
+            "10 (self) S 1 10 10 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 111 0",
+        );
+        fs::write(root.join("cpuinfo"), "processor: 0\n").unwrap();
+
+        let scanned = proc_parent_scan_in(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+
+        let mut children_of_10: Vec<_> = scanned
+            .into_iter()
+            .filter(|(_, parent, _)| *parent == Pid::from_raw(10).unwrap())
+            .map(|(pid, _, born)| (pid.as_raw_pid(), born))
+            .collect();
+        children_of_10.sort();
+        assert_eq!(children_of_10, vec![(20, 222)]);
     }
 }
