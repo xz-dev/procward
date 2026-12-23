@@ -31,6 +31,13 @@ forced-fallback passes, plus an additional separately bounded x64 GNU hazard job
 and outside-guest deadlines](../ci/linux-vms.md) define the implementation.
 For completed runs, see [verification records](#verification-records).
 
+In addition to the twelve VM-tested targets above, the `android-static` matrix
+job cross-builds `android-arm64`, `android-arm`, `android-x64`, and `android-x86`
+static musl helpers using `.github/scripts/build-android.py` and checks ELF
+magic, class, `e_machine`, and absence of `INTERP`/`NEEDED`. That job is
+build-only (no Android device or emulator tests) and is not published by
+`release.yml`. See [Android support](platforms.md#android-support).
+
 ## Verification records
 
 These results apply to the named commits, not to later changes.

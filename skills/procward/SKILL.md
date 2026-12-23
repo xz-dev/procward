@@ -24,4 +24,4 @@ procward run --grace 2s --fatal-grace 1s --cleanup-deadline 2500ms -- git diff -
 
 ## Platform keywords
 
-Linux: cgroup v2, or subreaper + pidfds when cgroup ownership is unavailable. FreeBSD: kernel reaper. Windows: Job Object with kill-on-close. macOS: identity-checked observation of descendants, **best effort, not kernel containment**. See [platform guarantees](https://github.com/xz-dev/procward/blob/main/docs/platforms.md) for the limits.
+Linux (and Android static musl builds): cgroup v2, or subreaper + pidfds when cgroup ownership is unavailable (falling back to `/proc/<pid>/stat` scans when `CONFIG_PROC_CHILDREN` is absent). FreeBSD: kernel reaper. Windows: Job Object with kill-on-close. macOS: identity-checked observation of descendants, **best effort, not kernel containment**. See [platform guarantees](https://github.com/xz-dev/procward/blob/main/docs/platforms.md) for the limits.

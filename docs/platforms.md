@@ -5,7 +5,7 @@ specific commits, see the [CI and release verification records](ci-release.md#ve
 
 | Backend | Authority and completion | Limits |
 | --- | --- | --- |
-| Linux | Preferred: an owned cgroup v2 workload group, joined before the payload can fork; KILL phase writes `cgroup.kill`; wait until ECHILD and an unpopulated group. Fallback (debug-only startup notice): subreaper ancestry, birth-checked pidfds or unreaped direct-child authority, KILL through a streaming nondirect pidfd walk; wait until ECHILD | Group needs existing delegation of the owner's own cgroup; no host changes. Missing pidfds limit nondirect freezing and recursive KILL, not direct-child reaper cleanup; in the fallback, descendants the OS forbids this user to signal stay known survivors. SIGKILL cannot end a task in an uninterruptible kernel wait; it then fails at the deadline |
+| Linux | Preferred: an owned cgroup v2 workload group, joined before the payload can fork; KILL phase writes `cgroup.kill`; wait until ECHILD and an unpopulated group. Fallback (debug-only startup notice): subreaper ancestry, birth-checked pidfds or unreaped direct-child authority, KILL through a streaming nondirect pidfd walk; wait until ECHILD | Group needs existing delegation of the owner's own cgroup; no host changes. Missing pidfds limit nondirect freezing and recursive KILL, not direct-child reaper cleanup; in the fallback, descendants the OS forbids this user to signal stay known survivors. Kernels without `CONFIG_PROC_CHILDREN` fall back to scanning `/proc/<pid>/stat`. SIGKILL cannot end a task in an uninterruptible kernel wait; it then fails at the deadline |
 | FreeBSD | Acquired procctl reaper domain, fresh status/pids, nested-reaper subtree KILL and child waits | Required targeted wake/query/signal errors fail startup or cleanup, except signal EPERM: such descendants stay known survivors; no sysctl/module changes |
 | Windows | process-wrap Tokio JobObject + KillOnDrop, assignment while suspended, explicit Job completion after primary exit | No inherited/leaked private Job handle; Unix job control is not advertised; Job termination does not depend on descendant process DACLs |
 | macOS | Owner and anchor independently track observed process identities. Completion requires a sweep with no known survivors or unresolved observations. | [Best-effort observation](#macos-cleanup-scope), not kernel containment. A process can leave both the ancestry and group scans before discovery. |
@@ -431,3 +431,27 @@ TTIN/TTOU masking or private-session physical write bypasses denial. BSD's
 transient PENDIN state is settled by the shell fixture's read-only input
 readiness query before comparing all saved cooked settings; it neither consumes
 nor flushes input and does not mask a configuration mismatch.
+
+## Android support
+
+Android kernels (and minimal Linux kernels built without `CONFIG_PROC_CHILDREN`)
+do not expose `/proc/thread-self/children` or `/proc/<pid>/task/<tid>/children`.
+When those files return `NotFound` while the task directory still exists, the
+Linux inventory falls back to scanning `/proc/<pid>/stat` for matching parent
+PIDs, skipping vanished processes and `PermissionDenied` errors caused by
+`hidepid` or SELinux.
+
+Build fully static musl helpers with `rust-lld` via
+`.github/scripts/build-android.py`:
+
+| Android target | Rust target | Verification |
+| --- | --- | --- |
+| `android-arm64` | `aarch64-unknown-linux-musl` | ELF64 `e_machine=183`, no `INTERP`/`NEEDED` |
+| `android-arm` | `armv7-unknown-linux-musleabihf` | ELF32 `e_machine=40`, no `INTERP`/`NEEDED` |
+| `android-x64` | `x86_64-unknown-linux-musl` | ELF64 `e_machine=62`, no `INTERP`/`NEEDED` |
+| `android-x86` | `i686-unknown-linux-musl` | ELF32 `e_machine=3`, no `INTERP`/`NEEDED` |
+
+CI cross-builds and statically verifies all four targets in the build-only
+`android-static` job. It does **not** run Android emulator or device lifecycle
+tests, and Android targets are not part of the 12 VM-tested release ZIPs in
+`release.yml`.

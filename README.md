@@ -47,6 +47,12 @@ when `sha256sum` is unavailable. Put `procward` (`procward.exe` on Windows) on
 `PATH`. Full target list and source-pinned verification commands:
 [CI and releases](docs/ci-release.md).
 
+For Android (`adb shell`, Termux, and native apps), build static musl helpers
+for `android-arm64`, `android-arm`, `android-x64`, and `android-x86` with
+`python3 .github/scripts/build-android.py --all`. See
+[Android support](docs/platforms.md#android-support) for kernel fallback details
+and CI coverage limits.
+
 ### Agent skills
 
 Install both guides globally for your coding agent:
