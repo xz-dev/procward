@@ -86,7 +86,7 @@ signal-hook = { version = "=0.4.6", default-features = false, features = ["itera
 
 [profile.dist]
 inherits = "release"
-opt-level = "z"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"

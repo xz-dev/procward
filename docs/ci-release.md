@@ -68,14 +68,15 @@ The v0.4.1 release predates the [two-rehearsal requirement](#reproduce-a-release
 Neither that release nor a green push build replaces the two independent
 rehearsals and byte comparison for a new candidate.
 
-## Size-first distribution builds
+## Performance-first distribution builds
 
 `[profile.dist]` inherits release and explicitly sets fat LTO, one codegen unit,
 symbol stripping, no debuginfo, no incremental compilation and `panic = "unwind"`.
-The default `opt-level = "z"` is the smallest in the local comparison below.
-Release jobs measure **2, 3, s and z independently on every target**, select the
-smallest binary (first measured wins an exact size tie), then rebuild its binary
-and fixtures with that setting. Startup never changes this choice. Every-event
+The default `opt-level = 3` prefers maximum runtime performance over minimum size
+(it was `"z"` while releases selected the smallest binary).
+Release jobs still measure **2, 3, s and z independently on every target** for the
+size/startup report, but always rebuild the binary and fixtures with
+`opt-level = 3`. Neither size nor startup changes this choice. Every-event
 CI reports default-dist size/startup in its job summary; release/dry-run summaries
 include all four candidates, chosen setting and both zip sizes. Raw measurements
 are retained in `measurements.json` alongside dependency inspection output.
@@ -108,6 +109,17 @@ source and profile except opt-level (2026-10-28):
 | 3 | 573648 | 0.260 |
 | s | 531248 | 0.331 |
 | **z** | **521752** | **0.336** |
+
+Current comparison after switching to `opt-level = 3`, same source and profile
+except opt-level, rustc 1.100.1 / LLVM 23.1.5, host x86_64 (2026-12-25). Sizes are
+the stripped `dist` binaries; zip is the release-style deflate-9 single-entry zip.
+
+| Target | opt-level | Binary bytes | .text bytes | Zip bytes | Startup median ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| x86_64-unknown-linux-gnu | z | 574208 | 411200 | 283595 | 0.583 |
+| x86_64-unknown-linux-gnu | **3** | **643768** (+69560, +12.1%) | 493472 (+82272) | 315576 (+31981, +11.3%) | 0.547 |
+| x86_64-unknown-linux-musl | z | 684840 | 501303 | 337553 | 0.179 |
+| x86_64-unknown-linux-musl | **3** | **750376** (+65536, +9.6%) | 583559 (+82256) | 369151 (+31598, +9.4%) | 0.184 |
 
 Startup measurement: 21 warm-cache `procward --version` subprocess launches after
 3 warmups, wall-clock median, no performance gate. It measures CLI startup, not

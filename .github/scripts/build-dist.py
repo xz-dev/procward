@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Build size-first distributions; measure startup without making it a gate."""
+"""Build performance-first (opt-level 3) distributions; measure sizes/startup without making them a gate."""
 import argparse
 import hashlib
 import json
@@ -150,7 +150,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--measure", action="store_true", help="compare opt-level 2/3/s/z, then rebuild smallest")
+    mode.add_argument("--measure", action="store_true", help="compare opt-level 2/3/s/z sizes, then rebuild with opt-level 3")
     mode.add_argument("--package", action="store_true", help="package previously measured binary after fixtures pass")
     parser.add_argument("--runner", default="")
     args = parser.parse_args()
@@ -167,13 +167,14 @@ def main():
         chosen = report["selected_opt_level"]
         env["CARGO_PROFILE_DIST_OPT_LEVEL"] = chosen
     else:
-        candidates = ["2", "3", "s", "z"] if args.measure else [env.get("CARGO_PROFILE_DIST_OPT_LEVEL", "z")]
+        candidates = ["2", "3", "s", "z"] if args.measure else [env.get("CARGO_PROFILE_DIST_OPT_LEVEL", "3")]
         rows = []
         for level in candidates:
             env["CARGO_PROFILE_DIST_OPT_LEVEL"] = level
             run("cargo", "build", "--locked", "--profile", "dist", "--target", target, "--bin", "procward", env=env)
             rows.append({"opt_level": level, "bytes": binary.stat().st_size, "startup_median_ms": round(startup(binary, args.runner), 3)})
-        chosen = min(rows, key=lambda row: row["bytes"])["opt_level"]
+        # Performance first: always ship opt-level 3; the other candidates are measured for reporting only.
+        chosen = "3" if args.measure else rows[0]["opt_level"]
         env["CARGO_PROFILE_DIST_OPT_LEVEL"] = chosen
         run("cargo", "build", "--locked", "--profile", "dist", "--target", target, "--bins", "--examples", env=env)
         report = {"target": target, "selected_opt_level": chosen, "measurements": rows, "dist_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "startup": "21 warm-cache --version process launches after 3 warmups; informational"}
@@ -199,7 +200,8 @@ def main():
     (output / "measurements.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = f"## {target} — dist\n\n| opt-level | binary bytes | startup median ms |\n| --- | ---: | ---: |\n"
     summary += "".join(f"| {row['opt_level']} | {row['bytes']} | {row['startup_median_ms']} |\n" for row in rows)
-    summary += f"\nSelected **{chosen}** by smallest binary, never by startup. {report['startup']}.\n"
+    note = " (opt-level 3 for runtime performance; other candidates measured for size comparison only)" if args.measure else ""
+    summary += f"\nSelected **{chosen}**{note}. {report['startup']}.\n"
     if args.runner:
         summary += "\nEmulated (qemu-user), including container launch overhead; host-kernel semantics, timings not representative.\n"
     if args.package:
