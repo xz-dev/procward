@@ -448,14 +448,17 @@ pub fn children() -> io::Result<Vec<Pid>> {
     }
 }
 
+// A procfs PID is a positive pid_t. Parse unsigned so a leading '-' never reaches
+// Pid::from_raw, which debug-asserts raw >= 0 and otherwise accepts a negative value.
+fn parse_pid(raw: &str) -> Option<Pid> {
+    let raw = raw.parse::<u32>().ok()?;
+    let raw = i32::try_from(raw).ok().filter(|pid| *pid > 0)?;
+    Pid::from_raw(raw)
+}
+
 fn parse_children(text: &str) -> io::Result<Vec<Pid>> {
     text.split_whitespace()
-        .map(|raw| {
-            raw.parse()
-                .ok()
-                .and_then(Pid::from_raw)
-                .ok_or_else(|| io::Error::other("invalid child PID from procfs"))
-        })
+        .map(|raw| parse_pid(raw).ok_or_else(|| io::Error::other("invalid child PID from procfs")))
         .collect()
 }
 
@@ -479,12 +482,7 @@ fn proc_parent_scan_in(proc_root: &Path) -> io::Result<Vec<(Pid, Pid, u64)>> {
             Err(error) if vanished(&error) => continue,
             Err(error) => return Err(error),
         };
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<i32>().ok())
-            .and_then(Pid::from_raw)
-        else {
+        let Some(pid) = entry.file_name().to_str().and_then(parse_pid) else {
             continue;
         };
         let stat =
@@ -552,11 +550,7 @@ fn edges(parent: Pid) -> io::Result<Vec<(Pid, u64)>> {
             Err(error) => return Err(error),
         };
         for raw in text.split_whitespace() {
-            let pid = raw
-                .parse()
-                .ok()
-                .and_then(Pid::from_raw)
-                .ok_or_else(|| io::Error::other("invalid descendant PID"))?;
+            let pid = parse_pid(raw).ok_or_else(|| io::Error::other("invalid descendant PID"))?;
             let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
                 Ok(text) => text,
                 Err(error) if vanished(&error) => continue,
@@ -583,8 +577,7 @@ fn parse_parent_birth(stat: &str) -> io::Result<(Option<Pid>, u64)> {
     let parent = stat
         .rsplit_once(')')
         .and_then(|(_, fields)| fields.split_whitespace().nth(1))
-        .and_then(|value| value.parse::<i32>().ok())
-        .and_then(Pid::from_raw);
+        .and_then(parse_pid);
     Ok((parent, parse_birth(stat)?))
 }
 
@@ -727,6 +720,8 @@ mod tests {
         assert_eq!(parse_parent_birth(stat).unwrap(), (Pid::from_raw(17), 4242));
         let root = "1 (init) S 0 1 1 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 100 0";
         assert_eq!(parse_parent_birth(root).unwrap(), (None, 100));
+        let negative = "23 (worker) S -5 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 4242 0";
+        assert_eq!(parse_parent_birth(negative).unwrap(), (None, 4242));
         assert!(parse_parent_birth("23 (truncated) S 17").is_err());
     }
 
@@ -742,8 +737,31 @@ mod tests {
             ]
         );
         assert!(parse_children("12 nope").is_err());
-        assert!(parse_children("0").is_err());
-        assert!(parse_children("-5").is_err());
+        for invalid in [
+            "0",
+            "-0",
+            "-1",
+            "-5",
+            "-2147483648",
+            "2147483648",
+            "4294967295",
+            "4294967296",
+            "nope",
+            "12x",
+        ] {
+            assert!(
+                parse_children(invalid).is_err(),
+                "children entry {invalid:?} must be rejected"
+            );
+        }
+        assert_eq!(
+            parse_children("1").unwrap(),
+            vec![Pid::from_raw(1).unwrap()]
+        );
+        assert_eq!(
+            parse_children(&i32::MAX.to_string()).unwrap(),
+            vec![Pid::from_raw(i32::MAX).unwrap()]
+        );
     }
 
     #[test]
