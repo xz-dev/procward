@@ -35,8 +35,9 @@ In addition to the twelve VM-tested targets above, the `android-static` matrix
 job cross-builds `android-arm64`, `android-arm`, `android-x64`, and `android-x86`
 static musl helpers using `.github/scripts/build-android.py` and checks ELF
 magic, class, `e_machine`, and absence of `INTERP`/`NEEDED`. That job is
-build-only (no Android device or emulator tests) and is not published by
-`release.yml`. See [Android support](platforms.md#android-support).
+build-only (no Android device or emulator tests). `release.yml` applies the same
+static checks to both Android flavors. All 16 targets participate in the two
+rehearsals, checksum verification and attestations. See [Android support](platforms.md#android-support).
 
 ## Verification records
 
@@ -75,7 +76,8 @@ symbol stripping, no debuginfo, no incremental compilation and `panic = "unwind"
 The default `opt-level = 3` prefers maximum runtime performance over minimum size
 (it was `"z"` while releases selected the smallest binary).
 Release jobs still measure **2, 3, s and z independently on every target** for the
-size/startup report, but always rebuild the binary and fixtures with
+size report. Startup measurements and runtime fixtures apply only to the twelve
+runtime-tested targets. Release jobs always rebuild the distribution with
 `opt-level = 3`. Neither size nor startup changes this choice. Every-event
 CI reports default-dist size/startup in its job summary; release/dry-run summaries
 include all four candidates, chosen setting and both zip sizes. Raw measurements
@@ -93,7 +95,7 @@ that CDB can load the packaged build's PDB and resolve a Rust source line.
 Windows debug zips include `procward.pdb` beside the executable (presence/size
 asserted). macOS debug builds set `split-debuginfo = "packed"` and include the
 Apple-standard `procward.dSYM` bundle, checked with `dwarfdump --verify`.
-Linux/FreeBSD retain embedded DWARF; `readelf` asserts debug info/line sections.
+Linux/FreeBSD/Android retain embedded DWARF; `readelf` asserts debug info/line sections.
 Symbol files are covered by the zip's checksum/provenance and compared byte-for-byte
 at fan-in; binaries inside are also individual attestation subjects. ZIP entries
 use a fixed timestamp, stable name order and portable modes. This makes packaging
@@ -146,7 +148,7 @@ gh run list --workflow release.yml
 gh run download RUN_ID --name release-dry-run-attempt-ATTEMPT --dir dry-run
 ```
 
-A manual dispatch always builds/tests/packages all twelve targets but cannot sign
+A manual dispatch builds, verifies and packages all 16 targets but cannot sign
 or publish, even when dispatched on a tag. There is no publish input. Its event
 eligibility output is false, signing/publishing jobs have independent tag-push
 conditions, and build/fan-in jobs have read-only permissions. This exercises the
@@ -167,7 +169,7 @@ python3 .github/scripts/check-release-reproduction.py --repo xz-dev/procward \
 ```
 
 The verifier checks the exact runs and artifact digests, the full target matrix,
-the declared inputs, and all 24 ZIPs plus `SHA256SUMS`. It prints the commit,
+the declared inputs, and all 32 ZIPs plus `SHA256SUMS`. It prints the commit,
 manifest SHA-256 and a `Procward-Rehearsals:` line. Keep those records with the
 release review and retain both Actions artifacts until publication finishes.
 Only tag after the verifier and all other checks pass and `HEAD` still matches
@@ -231,7 +233,7 @@ Cargo.toml's package version and the checked-out/event commit. Branches, PRs,
 prerelease tags, manual dispatches and release edits cannot publish. An invalid
 tag fails before building. No previously uploaded branch artifact is reused.
 
-1. Rebuild all twelve targets from the tag. Compare optimization settings, build
+1. Rebuild all 16 targets from the tag. Compare optimization settings, build
    dist, inspect dependencies, and rerun the full applicable fixture suite against
    **dist binaries before packaging**. Any failed/missing row blocks fan-in.
 2. Require the measured/tested dist bytes to remain unchanged, then build dev
@@ -242,8 +244,8 @@ tag fails before building. No previously uploaded branch artifact is reused.
    zips. Distribution documents use LF checkouts on every OS via `.gitattributes`;
    fan-in compares their exact bytes, not newline-normalized text. No executable
    is repackaged later.
-3. Require all 24 zips and exact embedded binary/document bytes. Generate
-   `SHA256SUMS` over the 24 downloadable zips, not itself. Changing any package or
+3. Require all 32 zips and exact embedded binary/document bytes. Generate
+   `SHA256SUMS` over the 32 downloadable zips, not itself. Changing any package or
    embedded subject after freezing fails verification.
 4. Per-target signing-only jobs attest each target's zips and exact inner binaries
    (including VM-returned bytes) with [actions/attest](https://github.com/actions/attest),
@@ -255,7 +257,7 @@ tag fails before building. No previously uploaded branch artifact is reused.
 5. The publisher alone has `contents: write` (and `attestations: read`, no OIDC).
    It rechecks frozen bytes and all provenance with expected repository, workflow,
    tag and source digest before creating anything. It creates a **draft** for the
-   existing tag with all 24 zips plus `SHA256SUMS`, then publishes the draft.
+   existing tag with all 32 zips plus `SHA256SUMS`, then publishes the draft.
 6. After publication it runs `gh release verify`, `gh release verify-asset` for
    every downloadable asset, and source-pinned `gh attestation verify` again.
    Only a `no attestations` result from `gh release verify` (GitHub's release
@@ -285,7 +287,7 @@ untrusted checksum mirror. Replace `EXPECTED_TAG_COMMIT` below.
 
 ```sh
 repo=xz-dev/procward
-tag=v0.5.0
+tag=v0.6.0
 target=x86_64-unknown-linux-gnu
 commit=EXPECTED_TAG_COMMIT
 asset="procward-$target.zip"

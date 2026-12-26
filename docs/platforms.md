@@ -453,5 +453,5 @@ Build fully static musl helpers with `rust-lld` via
 
 CI cross-builds and statically verifies all four targets in the build-only
 `android-static` job. It does **not** run Android emulator or device lifecycle
-tests, and Android targets are not part of the 12 VM-tested release ZIPs in
-`release.yml`.
+tests. Starting with v0.6.0, `release.yml` publishes both `procward-<android-target>.zip`
+and `procward-<android-target>-debug.zip` with the same static checks.

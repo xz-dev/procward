@@ -20,7 +20,7 @@ cargo install --locked procward
 Or build a tagged release directly from the Git repository:
 
 ```sh
-cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.5.0 procward
+cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.6.0 procward
 ```
 
 ### Prebuilt binaries
@@ -31,7 +31,7 @@ Download your target's `procward-<target>.zip` and `SHA256SUMS` from
 
 ```sh
 # Substitute the published version and your target.
-tag=v0.5.0
+tag=v0.6.0
 target=x86_64-unknown-linux-gnu
 asset="procward-$target.zip"
 gh release download "$tag" --repo xz-dev/procward --pattern "$asset" --pattern SHA256SUMS
@@ -47,8 +47,10 @@ when `sha256sum` is unavailable. Put `procward` (`procward.exe` on Windows) on
 `PATH`. Full target list and source-pinned verification commands:
 [CI and releases](docs/ci-release.md).
 
-For Android (`adb shell`, Termux, and native apps), build static musl helpers
-for `android-arm64`, `android-arm`, `android-x64`, and `android-x86` with
+For Android (`adb shell`, Termux, and native apps), set `target` above to
+`android-arm64`, `android-arm`, `android-x64`, or `android-x86`. These static
+musl binaries are checked for architecture and static linking, not tested on
+Android devices or emulators. To build from source, run
 `python3 .github/scripts/build-android.py --all`. See
 [Android support](docs/platforms.md#android-support) for kernel fallback details
 and CI coverage limits.
