@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -156,9 +157,17 @@ def main():
     args = parser.parse_args()
     target = args.target
     extension = ".exe" if "windows" in target else ""
-    root = Path("target") / target
-    binary = root / "dist" / ("procward" + extension)
     env = os.environ.copy()
+    triple = target
+    products = ["--bins", "--examples"]
+    android = target.startswith("android-")
+    if android:
+        helper = runpy.run_path(str(Path(__file__).with_name("build-android.py")))
+        triple, elf_class, machine = helper["TARGETS"][target]
+        env["RUSTFLAGS"] = helper["STATIC_FLAGS"]
+        products = ["--bin", "procward"]
+    root = Path(env.get("CARGO_TARGET_DIR", "target")) / triple
+    binary = root / "dist" / ("procward" + extension)
     output = Path("artifacts") / target
     output.mkdir(parents=True, exist_ok=True)
     if args.package:
@@ -171,14 +180,18 @@ def main():
         rows = []
         for level in candidates:
             env["CARGO_PROFILE_DIST_OPT_LEVEL"] = level
-            run("cargo", "build", "--locked", "--profile", "dist", "--target", target, "--bin", "procward", env=env)
-            rows.append({"opt_level": level, "bytes": binary.stat().st_size, "startup_median_ms": round(startup(binary, args.runner), 3)})
+            run("cargo", "build", "--locked", "--profile", "dist", "--target", triple, "--bin", "procward", env=env)
+            median = None if android else round(startup(binary, args.runner), 3)
+            rows.append({"opt_level": level, "bytes": binary.stat().st_size, "startup_median_ms": median})
         # Performance first: always ship opt-level 3; the other candidates are measured for reporting only.
         chosen = "3" if args.measure else rows[0]["opt_level"]
         env["CARGO_PROFILE_DIST_OPT_LEVEL"] = chosen
-        run("cargo", "build", "--locked", "--profile", "dist", "--target", target, "--bins", "--examples", env=env)
+        run("cargo", "build", "--locked", "--profile", "dist", "--target", triple, *products, env=env)
         report = {"target": target, "selected_opt_level": chosen, "measurements": rows, "dist_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "startup": "21 warm-cache --version process launches after 3 warmups; informational"}
-    dependency_report = dependencies(binary, target)
+    if android:
+        helper["verify_static_elf"](binary, elf_class, machine)
+        report["startup"] = "Not measured: Android static ELF checks only"
+    dependency_report = dependencies(binary, triple)
     if args.package:
         report["release_zip_bytes"] = package(binary, target, False, output)
         debug_env = env.copy()
@@ -188,10 +201,12 @@ def main():
             # Keep the existing MSVC toolchain for the shipped dist binary and fixtures.
             debug_env.update(CARGO_ENCODED_RUSTFLAGS=env["PROCWARD_WINDOWS_DEBUG_RUSTFLAGS"],
                              CARGO_PROFILE_DEV_LTO="thin", CARGO_PROFILE_DEV_OPT_LEVEL="0")
-        run("cargo", "build", "--locked", "--target", target, "--bins", "--examples", env=debug_env)
+        run("cargo", "build", "--locked", "--target", triple, *products, env=debug_env)
         debug = root / "debug" / ("procward" + extension)
+        if android:
+            helper["verify_static_elf"](debug, elf_class, machine)
         debug_symbols(debug, target)
-        dependency_report += dependencies(debug, target)
+        dependency_report += dependencies(debug, triple)
         report["debug_zip_bytes"] = package(debug, target, True, output)
         from release_inputs import write_inputs
 

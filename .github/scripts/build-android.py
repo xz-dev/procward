@@ -18,6 +18,9 @@ TARGETS = {
 }
 
 
+STATIC_FLAGS = "-C target-feature=+crt-static -C linker=rust-lld"
+
+
 def verify_static_elf(binary, expected_class, expected_machine):
     data = binary.read_bytes()
     if len(data) < 20 or data[:4] != b"\x7fELF":
@@ -40,8 +43,7 @@ def verify_static_elf(binary, expected_class, expected_machine):
 def build_one(name, out_dir=None, offline=False):
     triple, expected_class, expected_machine = TARGETS[name]
     env = os.environ.copy()
-    static_flags = "-C target-feature=+crt-static -C linker=rust-lld"
-    env["RUSTFLAGS"] = " ".join(part for part in (env.get("RUSTFLAGS"), static_flags) if part)
+    env["RUSTFLAGS"] = " ".join(part for part in (env.get("RUSTFLAGS"), STATIC_FLAGS) if part)
     target_dir = Path(env.get("CARGO_TARGET_DIR", "target")).resolve()
     cmd = [
         "cargo", "build", "--locked", "--profile", "dist",

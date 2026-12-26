@@ -49,6 +49,18 @@ def build_fixture_set(root):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_android_release_targets_and_architecture(self):
+        android = load("build-android")
+        self.assertEqual({t for t in release.TARGETS if t.startswith("android-")}, set(android.TARGETS))
+        self.assertTrue(set(android.TARGETS) <= reproduction.REQUIRED)
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "procward"
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00")
+            with self.assertRaisesRegex(RuntimeError, "e_machine"):
+                android.verify_static_elf(binary, *android.TARGETS["android-arm64"][1:])
+            with patch.object(android.subprocess, "check_output", return_value="INTERP"):
+                with self.assertRaisesRegex(RuntimeError, "not fully static"):
+                    android.verify_static_elf(binary, *android.TARGETS["android-x64"][1:])
     def test_only_matching_stable_tag_push_can_publish(self):
         self.assertTrue(release.eligible("push", "refs/tags/v0.1.0", "0.1.0"))
         for ref in ("refs/heads/main", "refs/tags/v0.1.1", "refs/tags/v0.1.0-rc.1", "refs/tags/v00.1.0", "refs/tags/v0.1.0/extra"):

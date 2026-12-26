@@ -68,6 +68,29 @@ jobs:
           path: artifacts/${{ matrix.target }}/
           if-no-files-found: error
           compression-level: 0
+  android:
+    needs: eligibility
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [android-arm64, android-arm, android-x64, android-x86]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and verify static Android release and debug helpers
+        run: |
+          export RUSTUP_TOOLCHAIN=$(<.github/scripts/release-rust-version)
+          triple=$(python3 -c 'import runpy; print(runpy.run_path(".github/scripts/build-android.py")["TARGETS"]["${{ matrix.target }}"][0])')
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$triple"
+          python3 .github/scripts/build-dist.py '${{ matrix.target }}' --measure
+          python3 .github/scripts/build-dist.py '${{ matrix.target }}' --package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.target }}
+          path: artifacts/${{ matrix.target }}/
+          if-no-files-found: error
+          compression-level: 0
   linux:
     needs: eligibility
     name: ${{ matrix.target }}
@@ -205,7 +228,7 @@ jobs:
           mode: hazard
           deadline: 45
   manifest:
-    needs: [eligibility, native, linux, musl, freebsd, riscv64, linux-hazard]
+    needs: [eligibility, native, android, linux, musl, freebsd, riscv64, linux-hazard]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -218,7 +241,7 @@ jobs:
         with:
           pattern: packages-*
           path: incoming
-      - name: Require all 24 packages, match embedded subjects, freeze checksums
+      - name: Require all 32 packages, match embedded subjects, freeze checksums
         run: |
           mkdir artifacts
           for dir in incoming/packages-*; do mv "$dir" "artifacts/${dir#incoming/packages-}"; done
@@ -256,6 +279,10 @@ jobs:
           - aarch64-apple-darwin
           - x86_64-pc-windows-msvc
           - aarch64-pc-windows-msvc
+          - android-arm64
+          - android-arm
+          - android-x64
+          - android-x86
     runs-on: ubuntu-24.04
     permissions:
       contents: read

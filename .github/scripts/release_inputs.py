@@ -62,6 +62,11 @@ def input_record(target, opt_level, env, dist_env=None):
         if not libraries:
             raise RuntimeError("missing Windows VC/SDK library search record")
         record["native_tools"]["msvc_linkers"] = windows_linkers(target, libraries)
+    elif target.startswith("android-"):
+        linker = Path(command("rustc", "--print", "target-libdir")).parent / "bin" / "rust-lld"
+        record["native_tools"] = {"linker": command(str(linker), "-flavor", "gnu", "--version"),
+                                  "linker_sha256": hashlib.sha256(linker.read_bytes()).hexdigest(),
+                                  "readelf": command("readelf", "--version")}
     elif sys.platform == "darwin":
         record["native_tools"] = {"compiler": command("xcrun", "clang", "--version"),
                                   "sdk_build": command("xcrun", "--show-sdk-build-version"),

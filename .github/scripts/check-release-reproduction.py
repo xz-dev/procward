@@ -162,7 +162,7 @@ def main():
     else:
         refs = references(args.rehearsals)
     digest = verify(args.repo, refs, source, args.candidate_branch, args.against)
-    print(f"Verified 24 reproducible ZIPs and SHA256SUMS at {source} (manifest SHA-256 {digest})")
+    print(f"Verified {2 * len(assets.TARGETS)} reproducible ZIPs and SHA256SUMS at {source} (manifest SHA-256 {digest})")
     print(ANNOTATION, *(f"{r}/{a}" for r, a in refs))
 
 
