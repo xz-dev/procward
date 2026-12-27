@@ -169,10 +169,18 @@ procward attempts debug notices but not cleanup warnings.
 Fatal diagnostics and the command's stdout and stderr are unaffected, as are
 exit status, ownership, cleanup and task-control records. If the native Unix
 anchor dies from a signal and takeover cleanup succeeds, procward still exits
-125 and attempts a fatal diagnostic naming the signal. On a cleanup timeout,
-the owner does not repeat the same diagnostic if the anchor confirmed it was
-written. Callers that used `--quiet` just to avoid the Linux startup notice
-should remove it to retain cleanup warnings.
+125 and attempts a fatal diagnostic naming the signal. Callers that used
+`--quiet` just to avoid the Linux startup notice should remove it to retain
+cleanup warnings.
+
+For a shared Unix cleanup deadline, the live owner reports expiry once after
+checking the original deadline. If the owner is already gone, the surviving
+anchor reports it instead. A late stderr acknowledgement does not trigger a
+second write. Each nested invocation has its own deadline. Delivery is bounded
+and best-effort: blocked stderr, terminal denial or a crash during handoff can
+prevent delivery. A missing line never means cleanup succeeded. A timeout still
+returns 125 and reports `E 125` rather than `C` on a working task channel;
+a primary that simply exits 125 can still have successful cleanup.
 
 ## Per-task control, result and cleanup
 

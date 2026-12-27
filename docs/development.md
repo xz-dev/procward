@@ -49,8 +49,8 @@ Local checks do not replace remote CI or [release rehearsals](ci-release.md#repr
 
 Build binaries and examples explicitly before focused or `--all-targets` tests:
 the example's test harness is not its executable image, and the native Darwin
-observer test launches the real procward binary. The example `fixture` is
-test-only, not an installed binary. Cargo declares Rust 1.88 (process-wrap 11's MSRV); GNU x64
+observer test launches the real procward binary. The `fixture` and
+`timeout_probe` examples are test-only, not installed binaries. Cargo declares Rust 1.88 (process-wrap 11's MSRV); GNU x64
 CI installs that compiler and checks all Linux targets alongside stable runtime
 tests. The lockfile includes target-specific dependency resolution.
 
@@ -118,6 +118,33 @@ on failure. Without the variable it prints `CGROUP-NOT-RUN`, which is not proof
 of that backend. The forced-fallback pass records these cgroup-only tests as
 not applicable, separately from passes. Do not run the old environment-variable
 command directly on the host; it does not put other tests inside a VM.
+
+### Cleanup timeout reporting
+
+Run the Unix boundary regression with the real CLI and its test-only
+`timeout_probe` build. On Linux use both VM modes:
+
+```sh
+python3 ci/vm-test.py --kernel "$kernel" --filter timeout_confirmation \
+  --filter task_timeout_is_not --filter surviving_role_reports \
+  --filter denied_survivor --filter anchor_inherits_quiet
+```
+
+On FreeBSD and macOS, build with `cargo build --locked --bins --examples`, then
+run `cargo test --locked --test boundary -- --nocapture` natively. The fixture
+needs its usual setuid helper. A skipped helper is not regression evidence.
+
+The probe re-execs the same instrumented CLI as the anchor. It records the
+successful write separately from stderr, then holds the worker's reply until
+the reporter's normal 50 ms wait expires. The prompt and delayed-after-reply
+controls distinguish a late acknowledgement from slow teardown. Expect one
+complete timeout line and exit 125 with a denied survivor, not two lines or
+silence. Linux also checks a pipe that can be reopened nonblocking and one
+that must use the worker. A successful `cgroup.kill` and exit 23 are a separate
+control, not proof that the timeout ran. The task case distinguishes `X 23`
+then `E 125` from `X 125` then `C <scope>` and checks transport closure.
+
+### Other Linux regressions
 
 Small Linux regressions cover the review repairs. The `TOSTOP` fixture enables
 debug and checks that the redirected control receives the fallback notice, but
