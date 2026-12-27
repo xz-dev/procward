@@ -44,8 +44,6 @@ const NOTICE_RECORD_LEN: usize = if crate::terminal::SNAPSHOT_RECORD_LEN > RECOR
     RECORD_LEN
 };
 
-const CLEANUP_TIMEOUT_REPORTED: u8 = b'T';
-
 struct PolicyReader {
     bytes: [u8; NOTICE_RECORD_LEN],
     filled: usize,
@@ -56,7 +54,6 @@ struct PolicyReader {
     resumed: bool,
     result: Option<u8>,
     result_pending: bool,
-    timeout_reported: bool,
 }
 impl PolicyReader {
     fn new() -> Self {
@@ -70,7 +67,6 @@ impl PolicyReader {
             resumed: false,
             result: None,
             result_pending: false,
-            timeout_reported: false,
         }
     }
     fn refresh(&mut self, fd: &OwnedFd, config: Config) -> io::Result<()> {
@@ -105,11 +101,6 @@ impl PolicyReader {
                     }
                     Ok(_) if byte[0] == b'D' => {
                         self.terminal = None;
-                        continue;
-                    }
-                    Ok(_) if byte[0] == CLEANUP_TIMEOUT_REPORTED => {
-                        // A report only applies to the deadline already published on this pipe.
-                        self.timeout_reported = self.policy.is_some();
                         continue;
                     }
                     Ok(_) if byte[0] == b'X' => {
@@ -290,7 +281,6 @@ pub fn run(
             }
             observed.progress().inherit(policy.progress);
             let saved_terminal = policy.terminal;
-            let timeout_reported = policy.timeout_reported;
             let policy = policy
                 .policy
                 .unwrap_or_else(|| Policy::new(config, status.signal().is_some()));
@@ -304,15 +294,6 @@ pub fn run(
                         format!("native anchor terminated by signal {signal}; returning status 125")
                     });
                 }
-            }
-            if timeout_reported
-                && result
-                    .as_ref()
-                    .is_err_and(|error| crate::reaper::CleanupTimeout::get(error).is_some())
-            {
-                return Err(io::Error::other(crate::reaper::CleanupTimeout {
-                    already_reported: true,
-                }));
             }
             return result;
         }
@@ -451,17 +432,7 @@ pub fn anchor(args: &[OsString]) -> io::Result<u8> {
     if !alive(&lease)? || process::getppid() != Some(parent) {
         return Err(io::Error::other("owner lost before payload launch"));
     }
-    let result =
-        crate::reaper::run_owned(command, rest, &lease, &publish, config, retain_descendants);
-    if let Err(ref error) = result
-        && crate::reaper::CleanupTimeout::get(error).is_some()
-    {
-        if crate::Diagnostic::Error.emit(|| error.to_string()) {
-            let _ = rio::write(&publish, &[CLEANUP_TIMEOUT_REPORTED]);
-        }
-        return Ok(125);
-    }
-    result
+    crate::reaper::run_owned(command, rest, &lease, &publish, config, retain_descendants)
 }
 
 pub fn publish(fd: &OwnedFd, policy: Policy) -> io::Result<()> {
@@ -479,6 +450,25 @@ pub fn publish(fd: &OwnedFd, policy: Policy) -> io::Result<()> {
         }
     }
 }
+// At expiry no resume is pending. Drain queued acknowledgements to see a later EOF.
+pub(crate) fn owner_will_report(
+    published: &io::Result<()>,
+    mut read: impl FnMut(&mut [u8]) -> rio::Result<usize>,
+) -> bool {
+    if published.is_err() {
+        return false;
+    }
+    let mut bytes = [0; 64];
+    loop {
+        match read(&mut bytes) {
+            Err(Errno::INTR) => continue,
+            Err(Errno::AGAIN) => return true,
+            Ok(n) if n > 0 && bytes[..n].iter().all(|&b| b == b'C') => continue,
+            _ => return false,
+        }
+    }
+}
+
 pub fn alive(lease: impl rustix::fd::AsFd) -> io::Result<bool> {
     Ok(lease_state(lease)?.0)
 }
@@ -550,24 +540,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn timeout_report_only_applies_to_an_already_published_policy() {
-        let config = Config::default();
-        for report_after_policy in [false, true] {
-            let (read, write) = pipe().unwrap();
-            let report = || rio::write(&write, &[CLEANUP_TIMEOUT_REPORTED]).unwrap();
-            if !report_after_policy {
-                report();
+    fn timeout_reporting_requires_a_shared_policy_and_live_lease() {
+        let _guard = PROCESS_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (read, write) = pipe().unwrap();
+        let (notice, publish_fd) = pipe().unwrap();
+        let policy = Policy::new(Config::default(), false);
+        drop(notice);
+        let failed = publish(&publish_fd, policy);
+        assert!(failed.is_err());
+        assert!(!owner_will_report(&failed, |buf| rio::read(&read, buf)));
+        rio::write(&write, b"CC").unwrap();
+        let mut interrupt = true;
+        assert!(owner_will_report(&Ok(()), |buf| {
+            if std::mem::take(&mut interrupt) {
+                return Err(Errno::INTR);
             }
-            publish(&write, Policy::new(config, false)).unwrap();
-            if report_after_policy {
-                report();
-            }
-            drop(write);
-            let mut reader = PolicyReader::new();
-            reader.refresh(&read, config).unwrap();
-            assert!(reader.policy.is_some());
-            assert_eq!(reader.timeout_reported, report_after_policy);
-        }
+            rio::read(&read, buf)
+        }));
+        rio::write(&write, b"C").unwrap();
+        drop(write);
+        assert!(!owner_will_report(&Ok(()), |buf| rio::read(&read, buf)));
+        assert!(!owner_will_report(&Ok(()), |_| Err(Errno::IO)));
     }
 
     #[test]

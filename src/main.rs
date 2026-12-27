@@ -41,7 +41,13 @@ const USAGE: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "\n\nUsage: procward run [options] -- <command> [args...]\n       procward --help\n       procward --version\n\nOptions: --grace <dur> --fatal-grace <dur> --cleanup-deadline <dur>\nDurations: integer ms or s suffix (for example 750ms, 6s).\n\nUnix terminal jobs use a private PTY; redirected streams retain their destinations.\nTask control: --control-fd <fd> (Unix/native or Windows/CRT descriptor), --control-handle <handle> (Windows raw HANDLE).\nPROCWARD_DEBUG=1 shows routine notices on stderr.\n--quiet suppresses nonfatal cleanup warnings, not debug notices, command output or fatal errors.\n--retain-descendants keeps task descendants alive after the primary exits (requires task control)."
 );
+// Cargo fixes this at compile time. Renaming procward cannot enable the test probe.
+const TIMEOUT_PROBE: bool = matches!(env!("CARGO_BIN_NAME").as_bytes(), b"timeout_probe");
+
 fn main() -> ExitCode {
+    if TIMEOUT_PROBE && let Some(role) = env::args_os().nth(1) {
+        println!("probe role={}", role.display());
+    }
     DEBUG.store(
         env::var_os("PROCWARD_DEBUG").as_deref() == Some(OsStr::new("1")),
         Ordering::Relaxed,
@@ -120,18 +126,19 @@ fn cli(args: Vec<OsString>) -> Result<u32, (u8, String)> {
                 windows
             ))]
             {
+                // A failing control drain must not replace the timeout or turn it into X 125.
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+                let timeout = result.as_ref().err().and_then(reaper::CleanupTimeout::get);
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+                if let Some(error) = timeout {
+                    Diagnostic::Error.emit(|| error.to_string());
+                }
                 if let Some(task) = &mut task {
                     task.complete(result.as_ref().ok().copied(), config.deadline)
                         .map_err(|error| (125, error.to_string()))?;
                 }
-                // Task completion must still see the failure, not a primary exit with code 125.
                 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
-                if result
-                    .as_ref()
-                    .err()
-                    .and_then(reaper::CleanupTimeout::get)
-                    .is_some_and(|error| error.already_reported)
-                {
+                if timeout.is_some() {
                     return Ok(125);
                 }
                 result.map_err(|error| (125, error.to_string()))
@@ -188,9 +195,10 @@ impl Diagnostic {
         }
     }
 
-    pub(crate) fn emit(self, message: impl FnOnce() -> String) -> bool {
-        self.enabled(DEBUG.load(Ordering::Relaxed), QUIET.load(Ordering::Relaxed))
-            && diagnostic(message())
+    pub(crate) fn emit(self, message: impl FnOnce() -> String) {
+        if self.enabled(DEBUG.load(Ordering::Relaxed), QUIET.load(Ordering::Relaxed)) {
+            diagnostic(message());
+        }
     }
 }
 
@@ -210,8 +218,9 @@ fn diagnostic_visibility_is_independent_of_quiet_and_debug_for_errors() {
     }
 }
 
-fn diagnostic(message: String) -> bool {
+fn diagnostic(message: String) {
     use std::{sync::mpsc, time::Duration};
+    let probe = TIMEOUT_PROBE && message == "cleanup deadline expired: owned children remain";
     #[cfg(target_os = "linux")]
     {
         use std::{
@@ -230,13 +239,24 @@ fn diagnostic(message: String) -> bool {
                 .open("/proc/self/fd/2")
             {
                 let line = format!("procward: {message}\n");
-                return pipe
+                let written = pipe
                     .write(line.as_bytes())
                     .is_ok_and(|written| written == line.len());
+                if TIMEOUT_PROBE && probe && written {
+                    println!("probe pipe-written");
+                }
+                return;
             }
         }
     }
     let (send, receive) = mpsc::sync_channel(1);
+    // Only the probe waits for a real write before starting the acknowledgement timer.
+    let (milestone, ready) = if TIMEOUT_PROBE && probe {
+        let (tx, rx) = mpsc::channel();
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
     // A full inherited stderr must not retain a cleaned controller or block failover.
     if std::thread::Builder::new()
         .name("procward-diagnostic".into())
@@ -253,14 +273,39 @@ fn diagnostic(message: String) -> bool {
                 use std::io::Write;
                 std::io::stderr().write_all(line.as_bytes()).is_ok()
             };
+            if TIMEOUT_PROBE
+                && written
+                && let Some(milestone) = milestone
+            {
+                println!(
+                    "probe worker-written role={}",
+                    env::args_os().nth(1).unwrap().display()
+                );
+                if env::var("PROCWARD_ACK_PROBE").as_deref() == Ok("late") {
+                    let (release, wait) = mpsc::channel::<()>();
+                    milestone.send(Some(release)).unwrap();
+                    wait.recv_timeout(Duration::from_secs(3)).unwrap();
+                } else {
+                    send.send(written).unwrap();
+                    milestone.send(None).unwrap();
+                    return;
+                }
+            }
             let _ = send.send(written);
         })
         .is_ok()
     {
-        receive
-            .recv_timeout(Duration::from_millis(50))
-            .unwrap_or(false)
-    } else {
-        false
+        let release = ready.and_then(|rx| rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        let ack = receive.recv_timeout(Duration::from_millis(50));
+        if TIMEOUT_PROBE && probe {
+            if let Some(release) = release {
+                release.send(()).unwrap();
+            }
+            println!("probe ack={ack:?}");
+            if ack == Ok(true) && env::var("PROCWARD_ACK_PROBE").as_deref() == Ok("after") {
+                std::thread::sleep(Duration::from_millis(100));
+                println!("probe delayed-after");
+            }
+        }
     }
 }

@@ -64,6 +64,10 @@ path = "tests/interaction.rs"
 name = "fixture"
 path = "tests/fixtures/main.rs"
 
+[[example]]
+name = "timeout_probe"
+path = "tests/fixtures/timeout_probe.rs"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = { version = "=0.15.0" }
 errno = "=0.3.15"
