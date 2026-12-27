@@ -21,5 +21,19 @@
 
 - [x] 4.1 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and compile binaries, examples and tests with `--no-run` for tests. Verify normal build outputs remain separate from the instrumented CLI.
 - [x] 4.2 Run the focused Linux boundary, task and terminal cases through `python3 ci/vm-test.py --kernel "$kernel"` in forced-fallback and cgroup modes. Require distinct guest boot and complete results without rescue, OOM or unexpected survivors. Count real cgroup success separately from timeout coverage.
-- [ ] 4.3 Verify the native Unix cases on FreeBSD (including ARM64) and macOS through the existing test entry points. Record target, actual path, line count, exit and any missing coverage. Check the Windows build and existing Job tests if shared diagnostic code changes; do not infer runtime results from cross-compilation.
+- [x] 4.3 Verify the native Unix cases on FreeBSD (including ARM64) and macOS through the existing test entry points. Record target, actual path, line count, exit and any missing coverage. Check the Windows build and existing Job tests if shared diagnostic code changes; do not infer runtime results from cross-compilation.
 - [x] 4.4 Update `docs/contract.md` and `docs/development.md` with the reporting rule, best-effort boundary and reproducible E2E procedure. Review `skills/procward/SKILL.md` and `skills/procward-dev/SKILL.md` against the diff, update affected guidance or record why it stays unchanged, and run `openspec validate fix-duplicate-cleanup-timeout-diagnostics --strict`.
+
+### Verification evidence
+
+[CI 52041850601, attempt 2](https://github.com/xz-dev/procward/actions/runs/52041850601/attempts/2) passed 17/17 on `3b107f79450f2838a822147c66da8b08d2be373a`. GitHub did not assign the first macOS ARM64 job a runner; its retry ran the tests. The other links below refer to the original jobs whose logs were inspected.
+
+| Native target | Verified result |
+| --- | --- |
+| [FreeBSD ARM64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160912179831) | Regular file, owner worker, late acknowledgement timed out; one line, exit 125. Original denied-survivor case passed. |
+| [FreeBSD x64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160912180079) | Regular file, owner worker, late acknowledgement timed out; one line, exit 125. |
+| [macOS ARM64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160936791540) | Regular file, owner worker, late acknowledgement timed out; one line, exit 125. |
+| [macOS x64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160912179894) | Regular file, owner worker, late acknowledgement timed out; one line, exit 125. |
+| Windows [x64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160912179851) and [ARM64](https://github.com/xz-dev/procward/actions/runs/52041850601/job/160912180032) | Native and unpacked-crate Job lifetime, descendant termination and access-denial regressions passed. No Unix reporting path. |
+
+All four Unix rows above passed prompt and delayed-after-confirmation controls and the task status/EOF contrast. The exit code is checked by the fixture, not inferred from the test harness exit. Local x86_64 Linux VM runs passed 29 cases in cgroup mode and 28 in forced fallback (one cgroup-only case inapplicable), including both pipe paths. Android CI checks static binaries only; no device runtime coverage is claimed.
