@@ -20,7 +20,7 @@ cargo install --locked procward
 Or build a tagged release directly from the Git repository:
 
 ```sh
-cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.6.0 procward
+cargo install --locked --git https://github.com/xz-dev/procward.git --tag v0.6.1 procward
 ```
 
 ### Prebuilt binaries
@@ -31,7 +31,7 @@ Download your target's `procward-<target>.zip` and `SHA256SUMS` from
 
 ```sh
 # Substitute the published version and your target.
-tag=v0.6.0
+tag=v0.6.1
 target=x86_64-unknown-linux-gnu
 asset="procward-$target.zip"
 gh release download "$tag" --repo xz-dev/procward --pattern "$asset" --pattern SHA256SUMS
